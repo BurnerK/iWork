@@ -7,8 +7,8 @@ import ParsingPanel from './ParsingPanel.vue'
 import UsagePanel from './UsagePanel.vue'
 import MaterialPanel from './MaterialPanel.vue'
 import { ApiError, errorMessage, request } from './api'
-import { submitRun } from './agUi'
-import { toolProgress, type ToolProgress } from './apiSchemas'
+import { submitRun, useRunStream, type RunRequest } from './agUi'
+import type { ToolProgress } from './apiSchemas'
 const props = defineProps<{
   conversationId?: string
   ownerId: string
@@ -107,15 +107,7 @@ function selectVersion(version: { versionId: string; title: string; versionNumbe
   outputMode.value = 'DOCUMENT'
   document.getElementById('task-message')?.focus()
 }
-const pending = ref<{
-  baseVersionId?: string
-  requestId: string
-  modelId?: string
-  agentId?: string
-  message: string
-  materialIds?: string[]
-  outputMode?: string
-} | null>(null)
+const pending = ref<RunRequest | null>(null)
 const conversationId = ref(props.conversationId)
 const creationUnconfirmed = ref(false)
 const thread = ref<HTMLElement>()
@@ -150,57 +142,9 @@ function returnToLatest() {
   scrollLatest()
   thread.value?.focus({ preventScroll: true })
 }
-const liveReply = ref<{ taskId: string; content: string }>()
-const liveTools = ref<{ taskId: string; events: ToolProgress[] }>()
 const runningTask = computed(() => tasks.value.find((task) => task.status === 'RUNNING'))
-const streamingTaskId = computed(() => runningTask.value?.id)
-watch(streamingTaskId, (taskId, _, onCleanup) => {
-  if (!taskId || typeof EventSource === 'undefined') return
-  const stream = new EventSource(`/api/tasks/${encodeURIComponent(taskId)}/ag-ui`)
-  let content = ''
-  let events: ToolProgress[] = []
-  let closed = false
-  const close = () => {
-    closed = true
-    stream.close()
-  }
-  onCleanup(close)
-  stream.addEventListener('message', (event: MessageEvent<string>) => {
-    if (closed) return
-    try {
-      const update = JSON.parse(event.data)
-      if (update?.type === 'RUN_STARTED') {
-        content = ''
-        events = []
-        return
-      } else if (update?.type === 'CUSTOM' && update.name === 'iwork.tool') {
-        const progress = toolProgress.safeParse(update.value)
-        if (!progress.success) return
-        events.push(progress.data)
-        if (liveTools.value?.taskId !== taskId || events.length > liveTools.value.events.length) {
-          liveTools.value = { taskId, events: [...events] }
-          void nextTick(keepFollowing)
-        }
-        return
-      } else if (update?.type === 'TEXT_MESSAGE_CONTENT' && typeof update.delta === 'string') {
-        content += update.delta
-      } else if (
-        update?.type === 'MESSAGES_SNAPSHOT' &&
-        typeof update.messages?.[0]?.content === 'string'
-      ) {
-        content = update.messages[0].content
-      } else if (update?.type === 'RUN_FINISHED' || update?.type === 'RUN_ERROR') {
-        close()
-        void load()
-        return
-      } else return
-      liveReply.value = { taskId, content }
-      void nextTick(keepFollowing)
-    } catch {
-      // The next valid snapshot or the saved reply can still be rendered.
-    }
-  })
-})
+const { liveReply, liveTools } = useRunStream(() => runningTask.value?.id, load)
+watch([liveReply, liveTools], keepFollowing, { flush: 'post' })
 const storageKey = computed(() => `iwork-pending:${props.ownerId}:${conversationId.value}`)
 const draftKey = computed(() => `iwork-first-send:${props.ownerId}`)
 function acceptPending() {
