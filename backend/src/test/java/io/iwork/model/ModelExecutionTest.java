@@ -25,8 +25,7 @@ import tools.jackson.databind.ObjectMapper;
         properties = {
             "iwork.files-directory=target/model-execution-files",
             "iwork.cookie-secure=false",
-            "IWORK_MODEL_KEY_TEST=synthetic-model-secret-12",
-            "IWORK_MODEL_URL_TEST=https://models.example.test/v1",
+            "IWORK_MODEL_MASTER_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
             "iwork.bootstrap.username=admin",
             "iwork.bootstrap.password=Initial-password-11"
         })
@@ -165,6 +164,8 @@ class ModelExecutionTest {
                         io.agentscope.core.model.transport.HttpRequest request) {
                     assertThat(request.getUrl())
                             .isEqualTo("https://models.example.test/v1/chat/completions");
+                    assertThat(request.getHeaders())
+                            .containsEntry("Authorization", "Bearer synthetic-model-secret-12");
                     requests.incrementAndGet();
                     assertThat(request.getBody())
                             .doesNotContain(
@@ -263,8 +264,8 @@ class ModelExecutionTest {
                                         "https://models.example.test/v1",
                                         "modelName",
                                         "writer",
-                                        "credentialRef",
-                                        "IWORK_MODEL_KEY_TEST",
+                                        "apiKey",
+                                        "synthetic-model-secret-12",
                                         "inputPrice",
                                         "1",
                                         "outputPrice",
@@ -495,7 +496,7 @@ class ModelExecutionTest {
                 .doesNotContain(
                         "private-provider-failure",
                         "synthetic-model-secret-12",
-                        "credentialRef",
+                        "apiKey",
                         "baseUrl");
         assertThat(
                         admin.request(

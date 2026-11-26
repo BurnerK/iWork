@@ -8,7 +8,7 @@ type Model = {
   outputPrice: string
   baseUrl: string
   modelName: string
-  credentialRef: string
+  apiKeyConfigured: boolean
   enabled: boolean
   contextWindow: number | null
 }
@@ -40,7 +40,7 @@ const emptyModel = () => ({
   name: '',
   baseUrl: '',
   modelName: '',
-  credentialRef: '',
+  apiKey: '',
   inputPrice: '0.000000',
   outputPrice: '0.000000',
   enabled: true,
@@ -85,8 +85,8 @@ function saveModel() {
 }
 function edit(model: Model) {
   editing.value = model.id
-  const { id: _id, ...configuration } = model
-  draft.value = configuration
+  const { id: _id, apiKeyConfigured: _configured, ...configuration } = model
+  draft.value = { ...configuration, apiKey: '' }
   openEditor()
 }
 function openEditor() {
@@ -211,6 +211,7 @@ onMounted(load)
           <li v-for="model in models" :key="model.id">
             <div>
               <strong>{{ model.name }}</strong><small>{{ model.modelName }}</small>
+              <small v-if="model.apiKeyConfigured">API Key 已设置</small>
             </div>
             <div>
               <span>{{ model.enabled ? '已启用' : '已停用' }}</span><small
@@ -322,23 +323,22 @@ onMounted(load)
         <p id="window-help" class="hint">
           按供应商确认的模型窗口填写；首版最多使用 131072 Token。未配置时不能执行任务。
         </p>
-        <label for="model-credential">凭据引用（必填）</label
+        <label for="model-credential">供应商 API Key（必填）</label
         ><input
           id="model-credential"
-          v-model="draft.credentialRef"
-          name="credentialRef"
+          v-model="draft.apiKey"
+          name="apiKey"
+          type="password"
+          autocomplete="new-password"
           required
-          pattern="IWORK_MODEL_KEY_[A-Z0-9_]{1,80}"
-          maxlength="100"
+          maxlength="4096"
           aria-describedby="credential-help"
           autocorrect="off"
           autocapitalize="none"
           :spellcheck="false"
           :disabled="busy"
         />
-        <p id="credential-help" class="hint">
-          填写服务端配置的 IWORK_MODEL_KEY_ 开头的环境变量名。密钥由部署者配置，请勿粘贴密钥。
-        </p>
+        <p id="credential-help" class="hint">保存后仅显示「已设置」。</p>
         <label for="input-price">输入价格（必填，{{ currency }}/百万 Token）</label
         ><input
           id="input-price"

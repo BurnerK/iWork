@@ -25,8 +25,7 @@ import tools.jackson.databind.ObjectMapper;
         properties = {
             "iwork.files-directory=target/parsing-files",
             "iwork.cookie-secure=false",
-            "IWORK_MODEL_KEY_TEST=synthetic-parse-key",
-            "IWORK_MODEL_URL_TEST=https://models.example.test/v1",
+            "IWORK_MODEL_MASTER_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
             "iwork.bootstrap.username=admin",
             "iwork.bootstrap.password=Initial-password-16"
         })
@@ -549,8 +548,8 @@ class MaterialParsingTest {
                                                                 "https://models.example.test/v1",
                                                                 "modelName",
                                                                 "writer",
-                                                                "credentialRef",
-                                                                "IWORK_MODEL_KEY_TEST",
+                                                                "apiKey",
+                                                                "synthetic-model-secret-12",
                                                                 "inputPrice",
                                                                 "1",
                                                                 "outputPrice",

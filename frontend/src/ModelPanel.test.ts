@@ -20,7 +20,7 @@ it('clears the draft when cancelling model editing', async () => {
                       name: '写作模型',
                       baseUrl: 'https://example.test',
                       modelName: 'writer',
-                      credentialRef: 'IWORK_MODEL_KEY_TEST',
+                      apiKeyConfigured: true,
                       inputPrice: '1',
                       outputPrice: '2',
                       enabled: true,
@@ -85,7 +85,7 @@ it('shows the personal budget and only server-authorized models', async () => {
   expect(panel.text()).toContain('7.000000')
   expect(panel.find('form').exists()).toBe(false)
 })
-it('lets administrators save a model reference without accepting a secret', async () => {
+it('lets administrators save a masked provider API key', async () => {
   const fetch = vi.fn((url: string, init?: RequestInit) =>
     Promise.resolve(
       apiResponse(
@@ -97,7 +97,12 @@ it('lets administrators save a model reference without accepting a secret', asyn
               : url.endsWith('/model-settings')
                 ? { currency: 'CNY', locked: false }
                 : init?.method === 'POST'
-                  ? { id: 'saved', ...JSON.parse(String(init.body)) }
+                  ? {
+                      id: 'saved',
+                      ...JSON.parse(String(init.body)),
+                      apiKey: undefined,
+                      apiKeyConfigured: true,
+                    }
                   : []
         )
       )
@@ -114,14 +119,16 @@ it('lets administrators save a model reference without accepting a secret', asyn
   await panel.get('#model-url').setValue('https://models.example.test/v1')
   await panel.get('#model-upstream').setValue('writer')
   await panel.get('#model-window').setValue(131072)
-  await panel.get('#model-credential').setValue('IWORK_MODEL_KEY_WRITER')
+  expect(panel.get('#model-credential').attributes('type')).toBe('password')
+  expect(panel.get('#model-credential').attributes('required')).toBeDefined()
+  await panel.get('#model-credential').setValue('synthetic-writer-key')
   await panel.get('form[aria-label="模型配置"]').trigger('submit')
   await flushPromises()
   expect(fetch).toHaveBeenCalledWith(
     '/api/admin/models',
     expect.objectContaining({
       method: 'POST',
-      body: expect.stringContaining('IWORK_MODEL_KEY_WRITER'),
+      body: expect.stringContaining('synthetic-writer-key'),
     })
   )
   expect(panel.find('input[type="password"]').exists()).toBe(false)

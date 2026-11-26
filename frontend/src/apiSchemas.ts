@@ -64,7 +64,7 @@ const model = named.extend({
 const adminModel = model.extend({
   baseUrl: text,
   modelName: text,
-  credentialRef: text,
+  apiKeyConfigured: z.boolean(),
   enabled: flag,
   contextWindow: number.nullable().optional(),
 })

@@ -32,7 +32,7 @@ docker push "${iwork_registry}/iwork-text-parser:${iwork_revision}"
 | 发布镜像 | 在同一环境文件中设置 `IWORK_APP_IMAGE`、`IWORK_MANAGER_IMAGE`、`IWORK_PARSER_IMAGE`，分别填入上一节记录的完整镜像引用。 |
 | 持久数据 | 设置独立的 `IWORK_DATA_DIR`，例如 `/srv/iwork`。MySQL 在该目录下使用 `mysql/`，上传资料和成果使用 `files/`。提前创建 `files/`，并让应用的 UID/GID `10001:10001` 可读写。Redis 登录态使用 Compose 命名卷。 |
 | 沙箱 | 设置该 Docker 主机上唯一且稳定的 `IWORK_SANDBOX_INSTANCE`。首次可用 `node scripts/sandbox-key.mjs /secure/iwork-secrets/sandbox.key` 生成密钥，再将 `IWORK_SANDBOX_KEY_FILE` 指向该文件。原实例升级沿用已有密钥。 |
-| 模型 | 在独立的 `/secure/iwork-model.env` 配置同名的 `IWORK_MODEL_KEY_<名称>` 和 `IWORK_MODEL_URL_<名称>`。通过私有 Compose 覆盖文件把该环境文件只注入 `app`，URL 与获准使用的 HTTPS 基础地址保持一致。[模型环境文件示例](#模型环境文件) |
+| 模型 | 仅向主应用提供实例主密钥。管理员在模型管理页面填写服务商 HTTPS 地址和 API Key。[模型环境文件](#模型环境文件) |
 | HTTPS | 保持 `IWORK_COOKIE_SECURE=true`，由 HTTPS 代理转发到宿主回环地址上的应用端口，默认 `127.0.0.1:8080`。代理需要让 AG-UI 的 SSE 事件及时到达浏览器。 |
 
 首次安装使用空 MySQL 库，由 Flyway 创建表结构。使用过首发前 V1–V20 的验收实例时，应使用独立的数据目录、数据库和 Redis 卷。
@@ -73,7 +73,7 @@ curl --fail http://127.0.0.1:8080/actuator/health/readiness
 
 ## 模型环境文件
 
-用私有 Compose 文件 `/secure/iwork-model.compose.yaml` 将模型密钥仅传给 app。对应的 `/secure/iwork-model.env` 权限设为 0600，由部署者配置 `IWORK_MODEL_KEY_<名称>` 和同名的 `IWORK_MODEL_URL_<名称>`。URL 必须与该密钥获准使用的 HTTPS 基础地址完全一致，包括路径和末尾斜线。升级前为每个已用密钥补齐 URL，缺少绑定或地址不匹配的模型会拒绝保存和调用。服务商若返回重定向，请由部署者直接绑定经批准的最终地址。
+用权限为 0600 的私有环境文件向主应用提供 `IWORK_MODEL_MASTER_KEY`，值为 Base64 编码的 32 个随机字节。单独备份这把主密钥，恢复模型密文时需要同一把密钥。主应用向管理员填写的 HTTPS 地址发送请求，遇到重定向时停止。
 
 ```yaml
 services:
@@ -93,7 +93,7 @@ python3 scripts/backup.py backup --compose compose.yaml --compose compose.releas
   --writers-stopped
 ```
 
-备份包含MySQL完整业务schema（含上下文/摘要/调用账本/项目引用）、文件目录和校验manifest；先检查全部原文/正式版本的DB索引、大小与SHA256，写入单次逻辑数据库快照和tar，再核对。目录已存在则拒绝覆盖。失败目录没有完成manifest，不作为可用备份。备份默认0700/0600，不含模型密钥或登录Redis；凭据与发布配置由部署者另行受控备份。
+备份包含MySQL完整业务schema（含上下文/摘要/调用账本/项目引用）、文件目录和校验manifest；先检查全部原文/正式版本的DB索引、大小与SHA256，写入单次逻辑数据库快照和tar，再核对。目录已存在则拒绝覆盖。失败目录没有完成manifest，不作为可用备份。备份默认0700/0600，包含模型 API Key 密文，不含实例主密钥或登录 Redis；凭据与发布配置由部署者另行受控备份。
 
 只在**独立且空**的恢复项目中先启动 mysql，保持 app 停止。恢复环境文件单独设置 `IWORK_DATA_DIR=/srv/iwork-restore`、HTTP 端口、沙箱实例名和实际 key 路径，使用独立项目及其 Redis 和沙箱卷。先用来自备份版本的镜像验证恢复。新目标 MySQL 密码独立配置，恢复 SQL 只含业务库。启动前核对 Compose 实际解析的 MySQL 和文件挂载，确认路径与源实例分离。以下命令只输出挂载、沙箱实例名和 key 路径。
 
@@ -166,7 +166,7 @@ docker compose run --rm --no-deps \
 | `IWORK_DATA_DIR` | Compose 宿主持久根目录，默认仓库 `data`。 |
 | `IWORK_HTTP_PORT` | Compose 宿主回环端口，默认 8080。 |
 
-`.env.example` 是空凭据模板，`.env` 只由 Compose 读取，本机 Java 不自动加载它。仅使用合成测试凭据；前端不接受密钥配置，不将任何服务端配置送给浏览器。不要把真实凭据加入 Vite 环境变量。日志默认 INFO，容器日志每个服务最多 3 × 10 MB；HTTP 错误不返回异常、栈或配置。健康检查不公开组件/详情；不要在共享环境开启 DEBUG/TRACE 或输出 `docker compose config`（其中可能展开密码）。
+`.env.example` 是空凭据模板，`.env` 只由 Compose 读取，本机 Java 不自动加载它。仅使用合成测试凭据；模型管理页只接受管理员填写的供应商 API Key，服务端仅返回设置状态。不要把真实凭据加入 Vite 环境变量。日志默认 INFO，容器日志每个服务最多 3 × 10 MB；HTTP 错误不返回异常、栈或配置。健康检查不公开组件/详情；不要在共享环境开启 DEBUG/TRACE 或输出 `docker compose config`（其中可能展开密码）。
 
 资料上传默认每账号累计 100 MiB、1,000 份，实例原文目录累计 10 GiB、10,000 份，并在写入前为共享文件系统保留 512 MiB 可用空间。实例额度包含目录里的遗留文件。超出账号额度返回 `409 material_quota_exceeded`，实例容量不足返回 `503 material_storage_unavailable`。已有资料仍可下载。Java 环境变量 `IWORK_MATERIAL_OWNER_MAX_BYTES`、`IWORK_MATERIAL_OWNER_MAX_FILES`、`IWORK_MATERIAL_INSTANCE_MAX_BYTES`、`IWORK_MATERIAL_INSTANCE_MAX_FILES` 和 `IWORK_MATERIAL_MIN_FREE_BYTES` 可覆盖默认值。在 Compose 部署中，通过应用服务的 `environment` 传入这些变量。
 

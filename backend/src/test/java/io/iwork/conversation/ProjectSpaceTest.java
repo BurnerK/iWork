@@ -25,8 +25,7 @@ import tools.jackson.databind.ObjectMapper;
         properties = {
             "iwork.files-directory=target/project-space-files",
             "iwork.cookie-secure=false",
-            "IWORK_MODEL_KEY_TEST=synthetic-model-secret-12",
-            "IWORK_MODEL_URL_TEST=https://models.example.test/v1",
+            "IWORK_MODEL_MASTER_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
             "iwork.bootstrap.username=admin",
             "iwork.bootstrap.password=Initial-password-11"
         })
@@ -175,8 +174,8 @@ public class ProjectSpaceTest {
                                                                 "https://models.example.test/v1",
                                                                 "modelName",
                                                                 "writer",
-                                                                "credentialRef",
-                                                                "IWORK_MODEL_KEY_TEST",
+                                                                "apiKey",
+                                                                "synthetic-model-secret-12",
                                                                 "inputPrice",
                                                                 "1",
                                                                 "outputPrice",

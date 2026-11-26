@@ -29,7 +29,7 @@ class ModelService {
             String name,
             String baseUrl,
             String modelName,
-            String credentialRef,
+            boolean apiKeyConfigured,
             String inputPrice,
             String outputPrice,
             boolean enabled,
@@ -44,7 +44,7 @@ class ModelService {
                                 r.getString("name"),
                                 r.getString("base_url"),
                                 r.getString("model_name"),
-                                r.getString("credential_ref"),
+                                true,
                                 r.getBigDecimal("input_price").toPlainString(),
                                 r.getBigDecimal("output_price").toPlainString(),
                                 r.getBoolean("enabled"),
@@ -71,12 +71,12 @@ class ModelService {
         db.queryForObject(
                 "SELECT currency FROM model_settings WHERE id=1 FOR UPDATE", String.class);
         db.update(
-                "INSERT INTO models(id,name,base_url,model_name,credential_ref,input_price,output_price,enabled,context_window) VALUES(?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO models(id,name,base_url,model_name,api_key_ciphertext,input_price,output_price,enabled,context_window) VALUES(?,?,?,?,?,?,?,?,?)",
                 m.id(),
                 m.name(),
                 m.baseUrl(),
                 m.modelName(),
-                m.credentialRef(),
+                credentials.encrypt(m.id(), m.baseUrl(), text(input, "apiKey", 4096)),
                 m.inputPrice(),
                 m.outputPrice(),
                 m.enabled(),
@@ -92,7 +92,7 @@ class ModelService {
                                 "name",
                                 "baseUrl",
                                 "modelName",
-                                "credentialRef",
+                                "apiKey",
                                 "inputPrice",
                                 "outputPrice",
                                 "enabled"))
@@ -100,9 +100,7 @@ class ModelService {
             throw new ApiFailure(400, "invalid_input");
         String name = text(input, "name", 100),
                 url = text(input, "baseUrl", 1000),
-                model = text(input, "modelName", 200),
-                ref = text(input, "credentialRef", 100);
-        credentials.resolve(url, ref, 400);
+                model = text(input, "modelName", 200);
         Integer window = null;
         if (input.get("contextWindow") != null) {
             if (!(input.get("contextWindow") instanceof Integer number)
@@ -115,7 +113,7 @@ class ModelService {
                 name,
                 url,
                 model,
-                ref,
+                true,
                 money(input.get("inputPrice")),
                 money(input.get("outputPrice")),
                 enabled,
@@ -128,11 +126,11 @@ class ModelService {
         var m = validated(id, input);
         if (models("id=?", id).isEmpty()) throw new ApiFailure(404, "not_found");
         db.update(
-                "UPDATE models SET name=?,base_url=?,model_name=?,credential_ref=?,input_price=?,output_price=?,enabled=?,context_window=? WHERE id=?",
+                "UPDATE models SET name=?,base_url=?,model_name=?,api_key_ciphertext=?,input_price=?,output_price=?,enabled=?,context_window=? WHERE id=?",
                 m.name(),
                 m.baseUrl(),
                 m.modelName(),
-                m.credentialRef(),
+                credentials.encrypt(m.id(), m.baseUrl(), text(input, "apiKey", 4096)),
                 m.inputPrice(),
                 m.outputPrice(),
                 m.enabled(),

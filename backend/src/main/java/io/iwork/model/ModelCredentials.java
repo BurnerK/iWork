@@ -2,28 +2,71 @@ package io.iwork.model;
 
 import io.iwork.identity.ApiFailure;
 import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.Base64;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 @Component
 class ModelCredentials {
-    private static final String KEY_PREFIX = "IWORK_MODEL_KEY_";
+    private static final int NONCE_BYTES = 12;
+    private final SecureRandom random = new SecureRandom();
     private final Environment environment;
 
     ModelCredentials(Environment environment) {
         this.environment = environment;
     }
 
-    String resolve(String url, String ref, int status) {
-        httpsUrl(url, status);
-        if (!ref.matches(KEY_PREFIX + "[A-Z0-9_]{1,80}"))
-            throw new ApiFailure(status, "invalid_credential_reference");
-        var approved =
-                environment.getProperty("IWORK_MODEL_URL_" + ref.substring(KEY_PREFIX.length()));
-        if (!url.equals(approved)) throw new ApiFailure(status, "credential_not_configured");
-        var key = environment.getProperty(ref);
-        if (key == null || key.isBlank()) throw new ApiFailure(status, "credential_not_configured");
-        return key;
+    private Cipher cipher(int mode, byte[] nonce, String modelId, String url)
+            throws GeneralSecurityException {
+        var encoded = environment.getProperty("IWORK_MODEL_MASTER_KEY", "");
+        var master = Base64.getDecoder().decode(encoded);
+        if (master.length != 32) throw new ApiFailure(503, "credential_not_configured");
+        var cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(mode, new SecretKeySpec(master, "AES"), new GCMParameterSpec(128, nonce));
+        cipher.updateAAD((modelId + "\n" + url).getBytes(StandardCharsets.UTF_8));
+        return cipher;
+    }
+
+    String encrypt(String modelId, String url, String key) {
+        httpsUrl(url, 400);
+        var nonce = new byte[NONCE_BYTES];
+        random.nextBytes(nonce);
+        try {
+            var ciphertext =
+                    cipher(Cipher.ENCRYPT_MODE, nonce, modelId, url)
+                            .doFinal(key.getBytes(StandardCharsets.UTF_8));
+            return Base64.getEncoder()
+                    .encodeToString(
+                            ByteBuffer.allocate(NONCE_BYTES + ciphertext.length)
+                                    .put(nonce)
+                                    .put(ciphertext)
+                                    .array());
+        } catch (GeneralSecurityException | IllegalArgumentException failure) {
+            throw new ApiFailure(503, "credential_not_configured");
+        }
+    }
+
+    String decrypt(String modelId, String url, String encoded) {
+        httpsUrl(url, 503);
+        try {
+            var envelope = Base64.getDecoder().decode(encoded);
+            if (envelope.length <= NONCE_BYTES + 16)
+                throw new ApiFailure(503, "credential_not_configured");
+            var nonce = java.util.Arrays.copyOf(envelope, NONCE_BYTES);
+            return new String(
+                    cipher(Cipher.DECRYPT_MODE, nonce, modelId, url)
+                            .doFinal(envelope, NONCE_BYTES, envelope.length - NONCE_BYTES),
+                    StandardCharsets.UTF_8);
+        } catch (GeneralSecurityException | IllegalArgumentException failure) {
+            throw new ApiFailure(503, "credential_not_configured");
+        }
     }
 
     static void requireOrigin(URI approved, String url) {

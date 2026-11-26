@@ -97,8 +97,10 @@ public class GovernedModel {
                             var call = ledger.begin(input, purpose, bytes);
                             try {
                                 var key =
-                                        credentials.resolve(
-                                                call.baseUrl(), call.credentialRef(), 503);
+                                        credentials.decrypt(
+                                                input.modelId(),
+                                                call.baseUrl(),
+                                                call.apiKeyCiphertext());
                                 var approved = URI.create(call.baseUrl());
                                 var finished = new java.util.concurrent.atomic.AtomicBoolean();
                                 var outputBytes = new java.util.concurrent.atomic.AtomicLong();

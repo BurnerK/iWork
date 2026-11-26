@@ -23,8 +23,7 @@ import tools.jackson.databind.ObjectMapper;
         properties = {
             "iwork.files-directory=target/model-files",
             "iwork.cookie-secure=false",
-            "IWORK_MODEL_KEY_TEST=synthetic-model-secret-12",
-            "IWORK_MODEL_URL_TEST=https://models.example.test/v1",
+            "IWORK_MODEL_MASTER_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
             "iwork.bootstrap.username=admin",
             "iwork.bootstrap.password=Initial-password-11"
         })
@@ -47,6 +46,9 @@ class ModelConfigurationTest {
         r.add("spring.data.redis.host", REDIS::getHost);
         r.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    org.springframework.jdbc.core.JdbcTemplate db;
 
     @LocalServerPort int port;
     final ObjectMapper json = new ObjectMapper();
@@ -123,8 +125,8 @@ class ModelConfigurationTest {
                         "https://models.example.test/v1",
                         "modelName",
                         "writer",
-                        "credentialRef",
-                        "IWORK_MODEL_KEY_TEST",
+                        "apiKey",
+                        "synthetic-model-secret-12",
                         "inputPrice",
                         "1.250000",
                         "outputPrice",
@@ -134,11 +136,19 @@ class ModelConfigurationTest {
         var created =
                 admin.request("POST", "/api/admin/models", json.writeValueAsString(input), true);
         assertThat(created.statusCode()).isEqualTo(201);
-        assertThat(created.body()).doesNotContain("apiKey", "password");
+        assertThat(created.body())
+                .contains("\"apiKeyConfigured\":true")
+                .doesNotContain("synthetic-model-secret-12", "password");
         var id = json.readTree(created.body()).get("id").asString();
+        var ciphertext =
+                db.queryForObject(
+                        "SELECT api_key_ciphertext FROM models WHERE id=?", String.class, id);
+        assertThat(ciphertext).isNotBlank().doesNotContain("synthetic-model-secret-12");
         var listed = admin.request("GET", "/api/admin/models", null, false);
         assertThat(listed.statusCode()).isEqualTo(200);
-        assertThat(listed.body()).contains(id, "Writing", "1.250000");
+        assertThat(listed.body())
+                .contains(id, "Writing", "1.250000")
+                .doesNotContain("synthetic-model-secret-12", ciphertext);
         var createdUser =
                 admin.request(
                         "POST",
@@ -176,7 +186,7 @@ class ModelConfigurationTest {
         assertThat(visible.statusCode()).isEqualTo(200);
         assertThat(visible.body())
                 .contains(id, "Writing")
-                .doesNotContain("credentialRef", "baseUrl", "IWORK_MODEL_KEY_TEST");
+                .doesNotContain("apiKey", "baseUrl", "synthetic-model-secret-12");
         assertThat(
                         admin.request(
                                         "PUT",
@@ -264,20 +274,8 @@ class ModelConfigurationTest {
                                 .statusCode())
                 .isEqualTo(404);
 
-        for (var unapproved :
-                List.of("https://other.example.test/v1", "https://models.example.test/other")) {
-            changed.put("baseUrl", unapproved);
-            var rejected =
-                    admin.request(
-                            "PUT",
-                            "/api/admin/models/" + id,
-                            json.writeValueAsString(changed),
-                            true);
-            assertThat(rejected.statusCode()).isEqualTo(400);
-            assertThat(rejected.body()).contains("credential_not_configured");
-        }
         changed.put("baseUrl", input.get("baseUrl"));
-        changed.put("credentialRef", "IWORK_MODEL_KEY_MISSING");
+        changed.remove("apiKey");
         assertThat(
                         admin.request(
                                         "POST",

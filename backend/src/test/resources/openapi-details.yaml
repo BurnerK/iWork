@@ -282,12 +282,12 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [name, baseUrl, modelName, credentialRef, inputPrice, outputPrice, enabled]
+              required: [name, baseUrl, modelName, apiKey, inputPrice, outputPrice, enabled]
               properties:
                 name: {type: string, maxLength: 100}
                 baseUrl: {type: string, format: uri, maxLength: 1000}
                 modelName: {type: string, maxLength: 200}
-                credentialRef: {type: string, pattern: '^IWORK_MODEL_KEY_[A-Z0-9_]{1,80}$'}
+                apiKey: {type: string, writeOnly: true, format: password, minLength: 1, maxLength: 4096}
                 inputPrice: {type: string, description: 十进制金额字符串}
                 outputPrice: {type: string, description: 十进制金额字符串}
                 enabled: {type: boolean}

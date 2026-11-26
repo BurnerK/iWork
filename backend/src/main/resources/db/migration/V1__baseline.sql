@@ -52,7 +52,7 @@ CREATE TABLE models (
     name VARCHAR(100) NOT NULL,
     base_url VARCHAR(1000) NOT NULL,
     model_name VARCHAR(200) NOT NULL,
-    credential_ref VARCHAR(100) CHARACTER SET ascii NOT NULL,
+    api_key_ciphertext TEXT CHARACTER SET ascii NOT NULL,
     input_price DECIMAL(18,6) NOT NULL,
     output_price DECIMAL(18,6) NOT NULL,
     enabled BOOLEAN NOT NULL,

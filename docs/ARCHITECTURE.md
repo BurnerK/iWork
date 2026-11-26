@@ -60,7 +60,7 @@ flowchart LR
 
 | 业务数据 | 主要表与关系 |
 | --- | --- |
-| 账号与模型 | `users` 保存账号，`models` 保存模型配置，`model_access` 关联用户和模型，`budgets` 保存个人额度。模型密钥由部署配置提供，数据库保存凭据引用。 |
+| 账号与模型 | `users` 保存账号，`models` 保存模型配置，`model_access` 关联用户和模型，`budgets` 保存个人额度。管理员填写供应商 API Key。主应用用实例主密钥和随机 nonce 进行 AES-256-GCM 加密，将密文绑定到模型 ID 和完整 HTTPS 地址。数据库保存密文，管理接口仅返回设置状态。 |
 | 会话与任务 | 一条会话记录（`conversations`）可以关联多条任务（`tasks`）和消息（`messages`）。任务记录保存执行状态、请求 ID，以及受理时采用的智能体和项目配置。每条消息同时关联会话和任务。 |
 | 个人智能体 | `personal_agents` 按用户保存名称、指令和模型引用。 |
 | 资料与解析 | `materials` 保存资料的归属、文件名和校验信息，`task_materials` 记录任务选用的资料，`material_parses` 保存解析正文、处理状态和清理状态。 |

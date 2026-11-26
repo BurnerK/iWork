@@ -512,17 +512,23 @@ test.describe('touch composer', () => {
 for (const width of [390, 1280]) {
   test(`renders the model form and management titles at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 })
+    const catalogue: object[] = []
     await page.route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname
-      const data =
-        path === '/api/auth/me'
-          ? { ...user, role: 'ADMIN' }
-          : path === '/api/admin/models'
-            ? []
-            : path === '/api/admin/model-settings'
-              ? { currency: 'CNY', locked: false }
-              : emptyPage
-      await route.fulfill({ json: envelope(data) })
+      if (path === '/api/admin/models' && route.request().method() === 'POST') {
+        const { apiKey, ...model } = route.request().postDataJSON()
+        expect(apiKey).toBe('synthetic-browser-key')
+        catalogue.push({ ...model, id: 'writer', apiKeyConfigured: true })
+        await route.fulfill({ status: 201, json: envelope(catalogue[0]) })
+        return
+      }
+      const responses: Record<string, unknown> = {
+        '/api/auth/me': { ...user, role: 'ADMIN' },
+        '/api/auth/csrf': { token: 'test-token' },
+        '/api/admin/models': catalogue,
+        '/api/admin/model-settings': { currency: 'CNY', locked: false },
+      }
+      await route.fulfill({ json: envelope(responses[path] ?? emptyPage) })
     })
     await page.goto('/#/admin-models')
     const title = page.locator('.workspace-topbar h1')
@@ -540,7 +546,19 @@ for (const width of [390, 1280]) {
     const field = page.locator('#model-name')
     await field.fill('审查回归')
     expect((await field.boundingBox())?.width).toBeGreaterThan(50)
-    await page.getByRole('button', { name: '保存模型' }).click({ trial: true })
+    await page.locator('#model-url').fill('https://models.example.test/v1')
+    await page.locator('#model-upstream').fill('writer')
+    await page.locator('#model-window').fill('8192')
+    const key = page.getByLabel('供应商 API Key', { exact: false })
+    await expect(key).toHaveAttribute('type', 'password')
+    await page.getByRole('button', { name: '保存模型' }).click()
+    await expect(key).toBeFocused()
+    expect(catalogue).toHaveLength(0)
+    await key.fill('synthetic-browser-key')
+    await page.getByRole('button', { name: '保存模型' }).click()
+    await expect(page.getByText('API Key 已设置')).toBeVisible()
+    await expect(key).toHaveCount(0)
+    await expect(page.locator('body')).not.toContainText('synthetic-browser-key')
     await page.getByRole('button', { name: '用户授权与额度', exact: true }).click()
     await page.getByRole('button', { name: '实例币种', exact: true }).focus()
     await page.keyboard.press('Tab')
