@@ -87,12 +87,12 @@ class ModelService {
     private Model validated(String id, Map<String, Object> input) {
         var keys = new java.util.HashSet<>(input.keySet());
         keys.remove("contextWindow");
+        keys.remove("apiKey");
         if (!keys.equals(
                         Set.of(
                                 "name",
                                 "baseUrl",
                                 "modelName",
-                                "apiKey",
                                 "inputPrice",
                                 "outputPrice",
                                 "enabled"))
@@ -124,13 +124,26 @@ class ModelService {
     Model update(Caller caller, String id, Map<String, Object> input) {
         admin(caller);
         var m = validated(id, input);
-        if (models("id=?", id).isEmpty()) throw new ApiFailure(404, "not_found");
+        var rows =
+                db.queryForList(
+                        "SELECT base_url,api_key_ciphertext FROM models WHERE id=? FOR UPDATE", id);
+        if (rows.isEmpty()) throw new ApiFailure(404, "not_found");
+        var previous = rows.getFirst();
+        var ciphertext = (String) previous.get("api_key_ciphertext");
+        var previousUrl = (String) previous.get("base_url");
+        if (input.get("apiKey") != null && !"".equals(input.get("apiKey"))) {
+            ciphertext = credentials.encrypt(id, m.baseUrl(), text(input, "apiKey", 4096));
+        } else if (!previousUrl.equals(m.baseUrl())) {
+            ciphertext =
+                    credentials.encrypt(
+                            id, m.baseUrl(), credentials.decrypt(id, previousUrl, ciphertext));
+        }
         db.update(
                 "UPDATE models SET name=?,base_url=?,model_name=?,api_key_ciphertext=?,input_price=?,output_price=?,enabled=?,context_window=? WHERE id=?",
                 m.name(),
                 m.baseUrl(),
                 m.modelName(),
-                credentials.encrypt(m.id(), m.baseUrl(), text(input, "apiKey", 4096)),
+                ciphertext,
                 m.inputPrice(),
                 m.outputPrice(),
                 m.enabled(),

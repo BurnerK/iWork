@@ -275,7 +275,7 @@ paths:
   /api/admin/models:
     post:
       summary: 新增模型
-      requestBody: &model
+      requestBody:
         required: true
         content:
           application/json:
@@ -283,7 +283,7 @@ paths:
               type: object
               additionalProperties: false
               required: [name, baseUrl, modelName, apiKey, inputPrice, outputPrice, enabled]
-              properties:
+              properties: &modelProperties
                 name: {type: string, maxLength: 100}
                 baseUrl: {type: string, format: uri, maxLength: 1000}
                 modelName: {type: string, maxLength: 200}
@@ -295,7 +295,17 @@ paths:
   /api/admin/models/{id}:
     put:
       summary: 更新模型
-      requestBody: *model
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, baseUrl, modelName, inputPrice, outputPrice, enabled]
+              properties:
+                <<: *modelProperties
+                apiKey: {type: string, nullable: true, writeOnly: true, format: password, maxLength: 4096, description: 省略或提交空值沿用已保存的 Key}
   /api/admin/model-settings:
     put:
       summary: 设置计价货币
