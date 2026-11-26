@@ -21,7 +21,7 @@ export function initialize(path, directory) {
     IWORK_REDIS_HOST: '127.0.0.1', IWORK_REDIS_PORT: '16379',
     IWORK_BOOTSTRAP_USERNAME: 'admin', IWORK_BOOTSTRAP_PASSWORD: secret(),
     IWORK_COOKIE_SECURE: 'false', IWORK_FILES_DIRECTORY: `${directory}/data/dev/files`,
-    SERVER_ADDRESS: '127.0.0.1', SERVER_PORT: '8080',
+    SERVER_ADDRESS: '127.0.0.1', SERVER_PORT: '8080', SPRING_PROFILES_ACTIVE: 'dev',
   };
   try {
     writeFileSync(path, Object.entries(config).map(([key, value]) => `${key}='${value}'`).join('\n') + '\n',
@@ -48,6 +48,7 @@ export function loadConfig(path) {
   }
   if (env.IWORK_DB_HOST !== '127.0.0.1' || env.IWORK_REDIS_HOST !== '127.0.0.1' || env.SERVER_ADDRESS !== '127.0.0.1')
     throw new Error('开发入口仅允许连接/绑定 127.0.0.1。');
+  env.SPRING_PROFILES_ACTIVE ??= 'dev';
   return env;
 }
 

@@ -19,6 +19,10 @@ test('setup preserves existing credentials and creates isolated private configur
     const config = loadConfig(path);
     assert.notEqual(config.IWORK_DB_PASSWORD, config.IWORK_MYSQL_ROOT_PASSWORD);
     assert.notEqual(config.IWORK_DB_PASSWORD, config.IWORK_BOOTSTRAP_PASSWORD);
+    assert.equal(config.SPRING_PROFILES_ACTIVE, 'dev');
+    writeFileSync(path, original.replace("SPRING_PROFILES_ACTIVE='dev'\n", ''));
+    assert.equal(loadConfig(path).SPRING_PROFILES_ACTIVE, 'dev');
+    writeFileSync(path, original);
     assert.match(config.COMPOSE_PROJECT_NAME, /^iwork-dev-/);
     assert.equal(initialize(path, dir), false);
     assert.equal(readFileSync(path, 'utf8'), original);

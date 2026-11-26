@@ -22,8 +22,11 @@ import tools.jackson.databind.ObjectMapper;
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
-            "iwork.files-directory=target/identity-files", "iwork.cookie-secure=false",
-            "iwork.bootstrap.username=admin", "iwork.bootstrap.password=Initial-password-11"
+            "IWORK_MODEL_MASTER_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            "iwork.files-directory=target/identity-files",
+            "iwork.cookie-secure=false",
+            "iwork.bootstrap.username=admin",
+            "iwork.bootstrap.password=Initial-password-11"
         })
 class IdentityConversationTest {
     @Container

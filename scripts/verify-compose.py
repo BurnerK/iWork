@@ -25,6 +25,7 @@ with socket.socket() as port:
     http_port = port.getsockname()[1]
 env = dict(os.environ, IWORK_DATA_DIR=str(work), IWORK_HTTP_PORT=str(http_port),
            IWORK_DB_PASSWORD=secrets.token_hex(24), IWORK_MYSQL_ROOT_PASSWORD=secrets.token_hex(24),
+           IWORK_MODEL_MASTER_KEY=base64.b64encode(secrets.token_bytes(32)).decode(),
            IWORK_BOOTSTRAP_PASSWORD=secrets.token_urlsafe(24), IWORK_COOKIE_SECURE="false")
 key_file = work / "sandbox.key"
 key_file.write_text(secrets.token_hex(32))
@@ -49,6 +50,9 @@ def verify_release_config():
         "IWORK_PARSER_IMAGE": "example.invalid/iwork/parser@sha256:" + "c" * 64,
     }
     services = json.loads(compose("config", "--format", "json", capture=True, release_images=images))["services"]
+    assert services["app"]["environment"]["IWORK_MODEL_MASTER_KEY"] == env["IWORK_MODEL_MASTER_KEY"]
+    assert all("IWORK_MODEL_MASTER_KEY" not in item.get("environment", {})
+               for name, item in services.items() if name != "app")
     for service, setting in {"app": "IWORK_APP_IMAGE", "sandbox-manager": "IWORK_MANAGER_IMAGE",
                              "sandbox-watchdog": "IWORK_MANAGER_IMAGE", "text-parser-image": "IWORK_PARSER_IMAGE"}.items():
         assert services[service]["image"] == images[setting]
@@ -261,7 +265,7 @@ try:
     assert browser.login(recovered_password)["mustChangePassword"]
     assert browser.request("/api/conversations")[0] == 403
     logs = compose("logs", "--no-color", capture=True)
-    assert all(secret not in logs for secret in [env["IWORK_DB_PASSWORD"], env["IWORK_MYSQL_ROOT_PASSWORD"], env["IWORK_BOOTSTRAP_PASSWORD"], password, recovered_password])
+    assert all(secret not in logs for secret in [env["IWORK_MODEL_MASTER_KEY"], env["IWORK_DB_PASSWORD"], env["IWORK_MYSQL_ROOT_PASSWORD"], env["IWORK_BOOTSTRAP_PASSWORD"], password, recovered_password])
     (work / "result.txt").write_text("PASS: entry, migrations, bootstrap idempotence, app/Redis recreation with login retention, conversations, file retention, MySQL/Redis outage and recovery, Redis loss, admin recovery and revocation, log secrets\n")
     print("PASS: Compose identity, persistence, dependency failures and administrator recovery", flush=True)
 finally:

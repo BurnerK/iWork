@@ -39,12 +39,12 @@ docker push "${iwork_registry}/iwork-text-parser:${iwork_revision}"
 
 ## 3. 启动并检查
 
-以下示例以 `iwork` 为 Compose 项目名，在发布版仓库根目录执行。先按上节准备环境文件和私有模型覆盖文件。后续检查、升级和停止操作使用同一组配置文件和项目名。
+以下示例以 `iwork` 为 Compose 项目名，在发布版仓库根目录执行。先按上节准备环境文件。后续检查、升级和停止操作使用同一组配置文件和项目名。
 
 ```sh
 iwork_release() {
   docker compose --env-file /secure/iwork.env -p iwork \
-    -f compose.yaml -f compose.release.yaml -f /secure/iwork-model.compose.yaml "$@"
+    -f compose.yaml -f compose.release.yaml "$@"
 }
 
 iwork_release config --quiet
@@ -73,13 +73,11 @@ curl --fail http://127.0.0.1:8080/actuator/health/readiness
 
 ## 模型环境文件
 
-用权限为 0600 的私有环境文件向主应用提供 `IWORK_MODEL_MASTER_KEY`，值为 Base64 编码的 32 个随机字节。单独备份这把主密钥，恢复模型密文时需要同一把密钥。主应用向管理员填写的 HTTPS 地址发送请求，遇到重定向时停止。
+**本地开发**通过 `npm run dev` 或 `npm run dev:backend` 启用 Spring 的 `dev` 配置。首次启动时主应用在 `data/dev/secrets/model.key` 生成随机主密钥，目录权限为 `0700`，文件权限为 `0600`。自定义 `IWORK_FILES_DIRECTORY` 时，密钥位于该目录同级的 `secrets/model.key`。重启时沿用原文件。用 IDEA 调试已有开发实例时，在后端运行配置启用 `dev`。
 
-```yaml
-services:
-  app:
-    env_file: /secure/iwork-model.env
-```
+**生产部署**在权限为 `0600` 的 `/secure/iwork.env` 中设置一次 `IWORK_MODEL_MASTER_KEY`。值为 32 个随机字节的 Base64 编码，可用 `openssl rand -base64 32` 生成。Compose 将它传给主应用。缺失、格式不合法或解码长度错误会使主应用启动失败。以后重启和升级要保留同一值，接入新模型或更新供应商 API Key 可直接在模型管理页面完成。
+
+**备份与恢复**时，将开发密钥文件或生产主密钥存入受控的独立备份，记录它对应的数据库备份。先按下节恢复数据库和业务文件，在启动应用前还原配套的密钥及权限。若主密钥丢失，原模型密文无法解密。生成并妥善保存新的实例主密钥，启动后由管理员逐个编辑模型，重新填写供应商 API Key。
 
 ## 可执行协调备份与恢复
 
@@ -88,7 +86,7 @@ services:
 ```sh
 # 示例路径必须替换为授权实例；勿复制测试凭据。
 python3 scripts/backup.py backup --compose compose.yaml --compose compose.release.yaml \
-  --compose /secure/iwork-model.compose.yaml --env-file /secure/iwork.env \
+  --env-file /secure/iwork.env \
   --project iwork --files /srv/iwork/files --backup /secure/backups/iwork-RELEASE \
   --writers-stopped
 ```
@@ -127,11 +125,11 @@ python3 scripts/backup.py verify --compose compose.yaml --compose compose.releas
   --writers-stopped
 ```
 
-脚本校验 SQL/tar 哈希，拒绝原项目、非空数据库/文件目录、符号链接、特殊文件和路径逃逸。恢复失败时目标保持离线并保留现场，重新演练须另选空目标。恢复文件由执行者拥有。核对通过后递归将恢复文件目录的属主设为 10001:10001，再用恢复实例自己的模型配置启动全栈。
+脚本校验 SQL/tar 哈希，拒绝原项目、非空数据库/文件目录、符号链接、特殊文件和路径逃逸。恢复失败时目标保持离线并保留现场，重新演练须另选空目标。恢复文件由执行者拥有。核对通过后递归将恢复文件目录的属主设为 10001:10001，再确认 /secure/restore.env 已包含备份对应的实例主密钥并启动全栈。
 
 ```sh
-iwork_restore -f /secure/iwork-restore-model.compose.yaml pull
-iwork_restore -f /secure/iwork-restore-model.compose.yaml up -d --no-build --pull never --wait --wait-timeout 180
+iwork_restore pull
+iwork_restore up -d --no-build --pull never --wait --wait-timeout 180
 ```
 
 通过页面登录、找回并下载原文和旧版本、显式提交续改，核对快照、用量和正式版本。
@@ -162,6 +160,7 @@ docker compose run --rm --no-deps \
 | `IWORK_DB_NAME` / `IWORK_DB_USER` | 本机 Java 默认 iwork；Compose 初始化同名库和账号。 |
 | `IWORK_DB_PASSWORD` | 必填，无真实凭据或开发默认密码。Compose 对空值立即报错；Java 启动需通过真实数据库认证和迁移。 |
 | `IWORK_MYSQL_ROOT_PASSWORD` | Compose 初始化 MySQL 必填，只传给 MySQL，不传给主应用。 |
+| `IWORK_MODEL_MASTER_KEY` | 生产必填，Base64 编码的 32 个随机字节，只传给主应用。 |
 | `IWORK_FILES_DIRECTORY` | Java 文件路径，默认工作目录下 `data/files`；Compose 固定容器内 `/data/files`。启动验证可创建/删除文件。 |
 | `IWORK_DATA_DIR` | Compose 宿主持久根目录，默认仓库 `data`。 |
 | `IWORK_HTTP_PORT` | Compose 宿主回环端口，默认 8080。 |
@@ -186,6 +185,7 @@ docker compose run --rm --no-deps \
 ```sh
 test -f .env || cp .env.example .env
 # 编辑 .env，为数据库和初始管理员密码填写不同随机值（可分别运行 openssl rand -hex 24）。
+# 为 IWORK_MODEL_MASTER_KEY 填入 openssl rand -base64 32 生成的固定值，并另行备份。
 # 仅 localhost HTTP 开发设置 IWORK_COOKIE_SECURE=false；生产 HTTPS 保持 true。
 node scripts/sandbox-key.mjs  # 首次生成服务密钥；已有文件会拒绝覆盖
 docker compose build

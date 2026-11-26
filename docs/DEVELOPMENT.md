@@ -13,7 +13,9 @@
 
 `compose.dev.yaml` 使用独立项目名和 MySQL/Redis 命名卷，依赖端口仅绑定回环地址。开发配置 `.env.development` 的数据库密码与交付 `.env` 分离，文件目录为 `data/dev/files`。脚本只允许本地依赖地址，防止开发迁移误连远程库；不要手动将 IDEA 指向其他环境。
 
-IDEA 调试时先执行 `npm run dev:infra`，将 `.env.development` 作为后端运行配置的环境文件加载，以仓库根目录为工作目录启动 `IWorkApplication`，前端用 `npm run dev:frontend`。Vite 仍将 `/api` 与健康请求转发至 `127.0.0.1:8080`。Java 修改后需要重新运行，未接入 DevTools。独立执行 Maven 命令时也需要自行导出配置；`.env.development` 不由 Spring Boot 自动加载。
+开发后端启用 Spring 的 `dev` 配置，首次启动会自动生成 `data/dev/secrets/model.key`。保留该文件和开发数据库，重启后仍可使用已保存的供应商 API Key。
+
+IDEA 调试时先执行 `npm run dev:infra`，将 `.env.development` 作为后端运行配置的环境文件加载。若已有配置缺少 `SPRING_PROFILES_ACTIVE`，在 IDEA 中设置活动配置为 `dev`。以仓库根目录为工作目录启动 `IWorkApplication`，前端用 `npm run dev:frontend`。Vite 仍将 `/api` 与健康请求转发至 `127.0.0.1:8080`。Java 修改后需要重新运行，未接入 DevTools。独立执行 Maven 命令时也需要自行导出配置；`.env.development` 不由 Spring Boot 自动加载。
 
 修改依赖端口后再次运行 `dev:infra`；修改数据库密码必须同步修改数据库账号，不能仅修改配置文件。
 
