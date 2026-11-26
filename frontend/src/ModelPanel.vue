@@ -1,17 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from 'vue'
 import { request } from './api'
-type Model = {
-  id: string
-  name: string
-  inputPrice: string
-  outputPrice: string
-  baseUrl: string
-  modelName: string
-  apiKeyConfigured: boolean
-  enabled: boolean
-  contextWindow: number | null
-}
+import type { AdminModel, AvailableModel } from './apiSchemas'
 type Budget = {
   currency: string
   limit: string
@@ -21,7 +11,8 @@ type Budget = {
 }
 const props = defineProps<{ admin: boolean }>()
 const emit = defineEmits<{ failure: [cause: unknown] }>()
-const models = ref<Model[]>([]),
+const models = ref<AdminModel[]>([]),
+  availableModels = ref<AvailableModel[]>([]),
   budget = ref<Budget | null>(null),
   loading = ref(false)
 const users = ref<{ id: string; username: string }[]>([]),
@@ -83,10 +74,10 @@ function saveModel() {
     notice.value = '模型已保存。'
   })
 }
-function edit(model: Model) {
+function edit(model: AdminModel) {
   editing.value = model.id
   const { id: _id, apiKeyConfigured: _configured, ...configuration } = model
-  draft.value = { ...configuration, apiKey: '' }
+  draft.value = { ...configuration, contextWindow: model.contextWindow ?? null, apiKey: '' }
   openEditor()
 }
 function openEditor() {
@@ -154,7 +145,7 @@ async function load() {
   try {
     if (props.admin) {
       const [items, settings] = await Promise.all([
-        request<Model[]>('/api/admin/models'),
+        request<AdminModel[]>('/api/admin/models'),
         request<{ currency: string; locked: boolean }>('/api/admin/model-settings'),
         loadUsers(),
       ])
@@ -162,8 +153,8 @@ async function load() {
       currency.value = settings.currency
       currencyLocked.value = settings.locked
     } else
-      [models.value, budget.value] = await Promise.all([
-        request<Model[]>('/api/models'),
+      [availableModels.value, budget.value] = await Promise.all([
+        request<AvailableModel[]>('/api/models'),
         request<Budget>('/api/budget'),
       ])
   } catch (cause) {
@@ -471,9 +462,9 @@ onMounted(load)
       可用 {{ budget.available }} {{ budget.currency }} · 总额度 {{ budget.limit }} · 已用
       {{ budget.spent }} · 预占 {{ budget.reserved }}
     </p>
-    <p v-if="!admin && !loading && !models.length">暂无可用模型，请联系管理员授权。</p>
+    <p v-if="!admin && !loading && !availableModels.length">暂无可用模型，请联系管理员授权。</p>
     <ul v-if="!admin" class="rows">
-      <li v-for="model in models" :key="model.id">
+      <li v-for="model in availableModels" :key="model.id">
         <div>
           {{ model.name
           }}<small

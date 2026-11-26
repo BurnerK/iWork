@@ -24,7 +24,7 @@ import tools.jackson.databind.ObjectMapper;
             "iwork.cookie-secure=false",
             "iwork.material-owner-max-bytes=2097152",
             "iwork.material-instance-max-bytes=4194304",
-            "IWORK_MODEL_MASTER_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            ApiTestResponse.MODEL_MASTER_KEY_PROPERTY,
             "iwork.bootstrap.username=admin",
             "iwork.bootstrap.password=Initial-password-11"
         })

@@ -23,7 +23,7 @@ import tools.jackson.databind.ObjectMapper;
         properties = {
             "iwork.files-directory=target/cancellation-closure-files",
             "iwork.cookie-secure=false",
-            "IWORK_MODEL_MASTER_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            ApiTestResponse.MODEL_MASTER_KEY_PROPERTY,
             "iwork.bootstrap.username=admin",
             "iwork.bootstrap.password=Initial-password-11"
         })

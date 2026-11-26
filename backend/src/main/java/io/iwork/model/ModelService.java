@@ -126,17 +126,21 @@ class ModelService {
         var m = validated(id, input);
         var rows =
                 db.queryForList(
-                        "SELECT base_url,api_key_ciphertext FROM models WHERE id=? FOR UPDATE", id);
+                        "SELECT id,base_url,api_key_ciphertext FROM models WHERE id=? FOR UPDATE",
+                        id);
         if (rows.isEmpty()) throw new ApiFailure(404, "not_found");
         var previous = rows.getFirst();
+        var modelId = (String) previous.get("id");
         var ciphertext = (String) previous.get("api_key_ciphertext");
         var previousUrl = (String) previous.get("base_url");
         if (input.get("apiKey") != null && !"".equals(input.get("apiKey"))) {
-            ciphertext = credentials.encrypt(id, m.baseUrl(), text(input, "apiKey", 4096));
+            ciphertext = credentials.encrypt(modelId, m.baseUrl(), text(input, "apiKey", 4096));
         } else if (!previousUrl.equals(m.baseUrl())) {
             ciphertext =
                     credentials.encrypt(
-                            id, m.baseUrl(), credentials.decrypt(id, previousUrl, ciphertext));
+                            modelId,
+                            m.baseUrl(),
+                            credentials.decrypt(modelId, previousUrl, ciphertext));
         }
         db.update(
                 "UPDATE models SET name=?,base_url=?,model_name=?,api_key_ciphertext=?,input_price=?,output_price=?,enabled=?,context_window=? WHERE id=?",

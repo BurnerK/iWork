@@ -25,7 +25,7 @@ import tools.jackson.databind.ObjectMapper;
         properties = {
             "iwork.files-directory=target/model-execution-files",
             "iwork.cookie-secure=false",
-            "IWORK_MODEL_MASTER_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            ApiTestResponse.MODEL_MASTER_KEY_PROPERTY,
             "iwork.bootstrap.username=admin",
             "iwork.bootstrap.password=Initial-password-11"
         })
@@ -735,7 +735,8 @@ class ModelExecutionTest {
                                 131072,
                                 "apiKey",
                                 ""));
-        var updatePath = "/api/admin/models/" + modelId;
+        var upperModelId = modelId.toUpperCase(Locale.ROOT);
+        var updatePath = "/api/admin/models/" + upperModelId;
         assertThat(
                         admin.request(
                                         "PUT",
@@ -756,7 +757,7 @@ class ModelExecutionTest {
         assertThat(rotated.body())
                 .contains("\"apiKeyConfigured\":true")
                 .doesNotContain("synthetic-replacement-key");
-        awaitStatus(admin, submit(admin, cid, modelId, "rotated key"), "COMPLETED");
+        awaitStatus(admin, submit(admin, cid, upperModelId, "rotated key"), "COMPLETED");
         var rotatedRequest = new ProviderRequest(newEndpoint, "Bearer synthetic-replacement-key");
         assertThat(lastProviderRequest).isEqualTo(rotatedRequest);
 

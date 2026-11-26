@@ -36,7 +36,8 @@ public class ModelCallLedger implements ApplicationRunner {
         this.authorization = authorization;
     }
 
-    public record Attempt(String id, String baseUrl, String modelName, String apiKeyCiphertext) {}
+    public record Attempt(
+            String id, String modelId, String baseUrl, String modelName, String apiKeyCiphertext) {}
 
     private static BigDecimal cost(
             long input, long output, BigDecimal inputPrice, BigDecimal outputPrice) {
@@ -70,6 +71,7 @@ public class ModelCallLedger implements ApplicationRunner {
                                     input.taskId())
                             >= 4) throw new ApiFailure(429, "model_attempt_limit");
                     var model = db.queryForMap("SELECT * FROM models WHERE id=?", input.modelId());
+                    var modelId = (String) model.get("id");
                     var window = (Number) model.get("context_window");
                     if (window == null) throw new ApiFailure(409, "context_window_not_configured");
                     if (inputBytes > inputByteLimit(window.intValue()))
@@ -98,7 +100,7 @@ public class ModelCallLedger implements ApplicationRunner {
                             id,
                             input.taskId(),
                             input.caller().id(),
-                            input.modelId(),
+                            modelId,
                             purpose,
                             inputBytes + 512,
                             model.get("input_price"),
@@ -110,6 +112,7 @@ public class ModelCallLedger implements ApplicationRunner {
                             input.caller().id());
                     return new Attempt(
                             id,
+                            modelId,
                             (String) model.get("base_url"),
                             (String) model.get("model_name"),
                             (String) model.get("api_key_ciphertext"));

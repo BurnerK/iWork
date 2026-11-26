@@ -20,7 +20,7 @@ import org.testcontainers.mysql.MySQLContainer;
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
-            "IWORK_MODEL_MASTER_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            ApiTestResponse.MODEL_MASTER_KEY_PROPERTY,
             "iwork.files-directory=target/test-files",
             "iwork.bootstrap.password=Test-bootstrap-password",
             "springdoc.api-docs.enabled=true",

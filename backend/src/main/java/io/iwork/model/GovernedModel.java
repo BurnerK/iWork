@@ -98,7 +98,7 @@ public class GovernedModel {
                             try {
                                 var key =
                                         credentials.decrypt(
-                                                input.modelId(),
+                                                call.modelId(),
                                                 call.baseUrl(),
                                                 call.apiKeyCiphertext());
                                 var approved = URI.create(call.baseUrl());

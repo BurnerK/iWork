@@ -61,13 +61,17 @@ const model = named.extend({
   inputPrice: text.optional(),
   outputPrice: text.optional(),
 })
+export type AvailableModel = z.infer<typeof model>
 const adminModel = model.extend({
+  inputPrice: text,
+  outputPrice: text,
   baseUrl: text,
   modelName: text,
   apiKeyConfigured: z.boolean(),
   enabled: flag,
   contextWindow: number.nullable().optional(),
 })
+export type AdminModel = z.infer<typeof adminModel>
 const parse = named.extend({
   status: text,
   cleanup: text,

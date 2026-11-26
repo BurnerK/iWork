@@ -11,6 +11,8 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 public final class ApiTestResponse {
+    public static final String MODEL_MASTER_KEY_PROPERTY =
+            "IWORK_MODEL_MASTER_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
     private static final JsonMapper JSON = new JsonMapper();
 
     private ApiTestResponse() {}

@@ -22,7 +22,7 @@ import tools.jackson.databind.ObjectMapper;
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
-            "IWORK_MODEL_MASTER_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            ApiTestResponse.MODEL_MASTER_KEY_PROPERTY,
             "iwork.files-directory=target/identity-files",
             "iwork.cookie-secure=false",
             "iwork.bootstrap.username=admin",

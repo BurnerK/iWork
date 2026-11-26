@@ -28,7 +28,7 @@ import tools.jackson.databind.ObjectMapper;
             "iwork.cookie-secure=false",
             "iwork.task-conversation-queue-limit=3",
             "iwork.task-account-queue-limit=6",
-            "IWORK_MODEL_MASTER_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            ApiTestResponse.MODEL_MASTER_KEY_PROPERTY,
             "iwork.bootstrap.username=admin",
             "iwork.bootstrap.password=Initial-password-11"
         })
