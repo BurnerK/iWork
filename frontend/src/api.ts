@@ -130,7 +130,7 @@ export function errorMessage(error: unknown): string {
     credential_not_configured: '该凭据引用尚未在服务端配置，请联系部署者。',
     invalid_credentials: '用户名或密码不正确，或账号不可用。连续 5 次失败后请等待 15 分钟。',
     password_change_required: '请先修改临时密码。',
-    invalid_password: '密码至少 12 个字符，且不超过 72 个 UTF-8 字节。',
+    invalid_password: '密码至少 12 个字符，不得包含汉字。如果密码太长，请缩短后重试。',
     password_unchanged: '新密码必须与当前密码不同。',
     wrong_current_password: '当前密码不正确。',
     username_exists: '用户名已存在，请使用其他用户名。',

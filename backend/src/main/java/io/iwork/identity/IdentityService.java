@@ -269,7 +269,12 @@ public class IdentityService {
     static void validatePassword(String value) {
         if (value == null
                 || value.codePointCount(0, value.length()) < 12
-                || value.getBytes(StandardCharsets.UTF_8).length > 72)
+                || value.getBytes(StandardCharsets.UTF_8).length > 72
+                || value.codePoints()
+                        .anyMatch(
+                                codePoint ->
+                                        Character.UnicodeScript.of(codePoint)
+                                                == Character.UnicodeScript.HAN))
             throw new ApiFailure(400, "invalid_password");
     }
 

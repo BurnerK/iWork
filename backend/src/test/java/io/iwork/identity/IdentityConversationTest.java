@@ -158,6 +158,15 @@ class IdentityConversationTest {
                 .isEqualTo(400);
         assertThat(one.request("GET", "/api/conversations", null, false).statusCode())
                 .isEqualTo(403);
+        var rejected =
+                one.request(
+                        "POST",
+                        "/api/auth/password",
+                        "{\"currentPassword\":\"Initial-password-11\",\"newPassword\":\"Changed-password-中\"}",
+                        true);
+        assertThat(rejected.statusCode()).isEqualTo(400);
+        assertThat(json.readTree(rejected.body()).get("error").asString())
+                .isEqualTo("invalid_password");
         assertThat(
                         one.request(
                                         "POST",
@@ -453,7 +462,7 @@ class IdentityConversationTest {
         var ordinary = new Browser();
         ordinary.login("boundary", temporary);
         ordinary.csrf();
-        var password = "界".repeat(24);
+        var password = "é".repeat(36);
         assertThat(
                         ordinary.request(
                                         "POST",
