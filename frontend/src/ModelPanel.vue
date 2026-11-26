@@ -323,14 +323,14 @@ onMounted(load)
         <p id="window-help" class="hint">
           按供应商确认的模型窗口填写；首版最多使用 131072 Token。未配置时不能执行任务。
         </p>
-        <label for="model-credential">供应商 API Key（必填）</label
+        <label for="model-credential">供应商 API Key{{ editing ? '' : '（必填）' }}</label
         ><input
           id="model-credential"
           v-model="draft.apiKey"
           name="apiKey"
           type="password"
           autocomplete="new-password"
-          required
+          :required="!editing"
           maxlength="4096"
           aria-describedby="credential-help"
           autocorrect="off"
@@ -338,7 +338,11 @@ onMounted(load)
           :spellcheck="false"
           :disabled="busy"
         />
-        <p id="credential-help" class="hint">保存后仅显示「已设置」。</p>
+        <p id="credential-help" class="hint">
+          {{
+            editing ? '已设置。留空沿用现有 Key，填写新 Key 即可替换。' : '保存后仅显示「已设置」。'
+          }}
+        </p>
         <label for="input-price">输入价格（必填，{{ currency }}/百万 Token）</label
         ><input
           id="input-price"

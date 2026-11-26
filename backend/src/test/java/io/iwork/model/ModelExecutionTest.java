@@ -97,6 +97,10 @@ class ModelExecutionTest {
         }
     }
 
+    record ProviderRequest(String url, String authorization) {}
+
+    static volatile ProviderRequest lastProviderRequest;
+
     static final java.util.concurrent.atomic.AtomicInteger cancellations =
             new java.util.concurrent.atomic.AtomicInteger();
     static final java.util.concurrent.atomic.AtomicInteger requests =
@@ -162,10 +166,9 @@ class ModelExecutionTest {
 
                 public reactor.core.publisher.Flux<String> stream(
                         io.agentscope.core.model.transport.HttpRequest request) {
-                    assertThat(request.getUrl())
-                            .isEqualTo("https://models.example.test/v1/chat/completions");
-                    assertThat(request.getHeaders())
-                            .containsEntry("Authorization", "Bearer synthetic-model-secret-12");
+                    lastProviderRequest =
+                            new ProviderRequest(
+                                    request.getUrl(), request.getHeaders().get("Authorization"));
                     requests.incrementAndGet();
                     assertThat(request.getBody())
                             .doesNotContain(
@@ -300,6 +303,11 @@ class ModelExecutionTest {
         assertThat(submit.statusCode()).isEqualTo(200);
         var tid = json.readTree(submit.body()).get("id").asString();
         awaitStatus(admin, tid, "COMPLETED");
+        assertThat(lastProviderRequest)
+                .isEqualTo(
+                        new ProviderRequest(
+                                "https://models.example.test/v1/chat/completions",
+                                "Bearer synthetic-model-secret-12"));
         assertThat(
                         admin.request("GET", "/api/conversations/" + cid + "/messages", null, false)
                                 .body())
@@ -707,6 +715,65 @@ class ModelExecutionTest {
             java.nio.file.Files.deleteIfExists(skill.getParent());
             java.nio.file.Files.deleteIfExists(skill.getParent().getParent());
         }
+
+        var configuration =
+                new HashMap<String, Object>(
+                        Map.of(
+                                "name",
+                                "Fixture",
+                                "baseUrl",
+                                "https://replacement.example.test/v1",
+                                "modelName",
+                                "writer",
+                                "inputPrice",
+                                "1",
+                                "outputPrice",
+                                "2",
+                                "enabled",
+                                true,
+                                "contextWindow",
+                                131072,
+                                "apiKey",
+                                ""));
+        var updatePath = "/api/admin/models/" + modelId;
+        assertThat(
+                        admin.request(
+                                        "PUT",
+                                        updatePath,
+                                        json.writeValueAsString(configuration),
+                                        true)
+                                .statusCode())
+                .isEqualTo(200);
+        awaitStatus(admin, submit(admin, cid, modelId, "new endpoint"), "COMPLETED");
+        var newEndpoint = "https://replacement.example.test/v1/chat/completions";
+        assertThat(lastProviderRequest)
+                .isEqualTo(new ProviderRequest(newEndpoint, "Bearer synthetic-model-secret-12"));
+
+        configuration.put("apiKey", "synthetic-replacement-key");
+        var rotated =
+                admin.request("PUT", updatePath, json.writeValueAsString(configuration), true);
+        assertThat(rotated.statusCode()).isEqualTo(200);
+        assertThat(rotated.body())
+                .contains("\"apiKeyConfigured\":true")
+                .doesNotContain("synthetic-replacement-key");
+        awaitStatus(admin, submit(admin, cid, modelId, "rotated key"), "COMPLETED");
+        var rotatedRequest = new ProviderRequest(newEndpoint, "Bearer synthetic-replacement-key");
+        assertThat(lastProviderRequest).isEqualTo(rotatedRequest);
+
+        configuration.put("apiKey", "synthetic-invalid-update");
+        configuration.put("baseUrl", "http://invalid.example.test/v1");
+        assertThat(
+                        admin.request(
+                                        "PUT",
+                                        updatePath,
+                                        json.writeValueAsString(configuration),
+                                        true)
+                                .statusCode())
+                .isEqualTo(400);
+        awaitStatus(admin, submit(admin, cid, modelId, "after invalid edit"), "COMPLETED");
+        assertThat(lastProviderRequest).isEqualTo(rotatedRequest);
+        assertThat(output.getAll())
+                .doesNotContain("synthetic-replacement-key", "synthetic-invalid-update");
     }
 
     String submit(Browser browser, String conversation, String model, String message)

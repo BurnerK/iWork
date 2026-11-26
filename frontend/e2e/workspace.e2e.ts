@@ -513,6 +513,7 @@ for (const width of [390, 1280]) {
   test(`renders the model form and management titles at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 })
     const catalogue: object[] = []
+    const updates: { baseUrl: string; apiKey: string }[] = []
     await page.route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname
       if (path === '/api/admin/models' && route.request().method() === 'POST') {
@@ -520,6 +521,13 @@ for (const width of [390, 1280]) {
         expect(apiKey).toBe('synthetic-browser-key')
         catalogue.push({ ...model, id: 'writer', apiKeyConfigured: true })
         await route.fulfill({ status: 201, json: envelope(catalogue[0]) })
+        return
+      }
+      if (path === '/api/admin/models/writer' && route.request().method() === 'PUT') {
+        const { apiKey, ...model } = route.request().postDataJSON()
+        updates.push({ baseUrl: model.baseUrl, apiKey })
+        catalogue[0] = { ...model, id: 'writer', apiKeyConfigured: true }
+        await route.fulfill({ json: envelope(catalogue[0]) })
         return
       }
       const responses: Record<string, unknown> = {
@@ -559,6 +567,23 @@ for (const width of [390, 1280]) {
     await expect(page.getByText('API Key 已设置')).toBeVisible()
     await expect(key).toHaveCount(0)
     await expect(page.locator('body')).not.toContainText('synthetic-browser-key')
+    const edit = page.getByRole('button', { name: '编辑 审查回归' })
+    const save = page.getByRole('button', { name: '保存模型' })
+    await edit.click()
+    await expect(key).toHaveValue('')
+    await expect(key).toHaveAccessibleDescription(/已设置/)
+    await page.locator('#model-url').fill('https://other.example.test/v1')
+    await save.click()
+    await expect(edit).toBeVisible()
+    await edit.click()
+    await expect(key).toHaveValue('')
+    await key.fill('synthetic-rotated-key')
+    await save.click()
+    await expect(edit).toBeVisible()
+    expect(updates).toEqual([
+      { baseUrl: 'https://other.example.test/v1', apiKey: '' },
+      { baseUrl: 'https://other.example.test/v1', apiKey: 'synthetic-rotated-key' },
+    ])
     await page.getByRole('button', { name: '用户授权与额度', exact: true }).click()
     await page.getByRole('button', { name: '实例币种', exact: true }).focus()
     await page.keyboard.press('Tab')

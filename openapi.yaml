@@ -208,7 +208,6 @@ paths:
           application/json:
             schema:
               required:
-              - apiKey
               - baseUrl
               - enabled
               - inputPrice
@@ -219,9 +218,10 @@ paths:
               properties:
                 apiKey:
                   maxLength: 4096
-                  minLength: 1
                   type: string
+                  description: 省略或提交空值沿用已保存的 Key
                   format: password
+                  nullable: true
                   writeOnly: true
                 baseUrl:
                   maxLength: 1000

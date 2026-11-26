@@ -221,13 +221,20 @@ class ModelConfigurationTest {
         assertThat(ordinary.request("GET", "/api/models", null, false).body()).isEqualTo("[]");
 
         var changed = new HashMap<String, Object>(input);
+        changed.remove("apiKey");
         changed.put("enabled", false);
+        var updatePath = "/api/admin/models/" + id;
         assertThat(
-                        admin.request(
-                                        "PUT",
-                                        "/api/admin/models/" + id,
-                                        json.writeValueAsString(changed),
-                                        true)
+                        ordinary.request("PUT", updatePath, json.writeValueAsString(changed), true)
+                                .statusCode())
+                .isEqualTo(403);
+        assertThat(
+                        admin.request("PUT", updatePath, json.writeValueAsString(changed), true)
+                                .statusCode())
+                .isEqualTo(200);
+        changed.put("apiKey", null);
+        assertThat(
+                        admin.request("PUT", updatePath, json.writeValueAsString(changed), true)
                                 .statusCode())
                 .isEqualTo(200);
         assertThat(
