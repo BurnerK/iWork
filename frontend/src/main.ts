@@ -3,4 +3,6 @@ import App from './App.vue'
 import './style.css'
 import { makeRouter } from './router'
 
-createApp(App).use(makeRouter()).mount('#app')
+const router = makeRouter()
+const app = createApp(App).use(router)
+void router.isReady().then(() => app.mount('#app'))

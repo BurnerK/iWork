@@ -5,6 +5,7 @@ description: A white and cool-gray interface with 22px primary cards, CohereText
 
 colors:
   primary: "#17171c"
+  primary-hover: "#333337"
   cohere-black: "#000000"
   ink: "#212121"
   canvas: "#ffffff"
@@ -15,88 +16,24 @@ colors:
   muted: "#93939f"
   action-blue: "#1863dc"
   focus-blue: "rgba(76, 110, 230, 0.5)"
-  form-focus: "#9b60aa"
   error: "#b30000"
 
 typography:
-  hero-display:
-    fontFamily: CohereText
-    fontSize: 72px
-    fontWeight: 400
-    lineHeight: 1
-    letterSpacing: -1.44px
-  secondary-display:
-    fontFamily: CohereText
-    fontSize: 60px
-    fontWeight: 400
-    lineHeight: 1
-    letterSpacing: -1.2px
-  section-heading:
+  text-title:
     fontFamily: Unica77 Cohere Web
-    fontSize: 48px
+    fontSize: 1.5rem
     fontWeight: 400
     lineHeight: 1.2
-    letterSpacing: -0.48px
-  card-heading:
+  text-body:
     fontFamily: Unica77 Cohere Web
-    fontSize: 32px
-    fontWeight: 400
-    lineHeight: 1.2
-    letterSpacing: -0.32px
-  feature-heading:
-    fontFamily: Unica77 Cohere Web
-    fontSize: 24px
-    fontWeight: 400
-    lineHeight: 1.3
-    letterSpacing: normal
-  body-large:
-    fontFamily: Unica77 Cohere Web
-    fontSize: 18px
-    fontWeight: 400
-    lineHeight: 1.4
-    letterSpacing: normal
-  body:
-    fontFamily: Unica77 Cohere Web
-    fontSize: 16px
+    fontSize: 1rem
     fontWeight: 400
     lineHeight: 1.5
-    letterSpacing: normal
-  button:
+  text-ui:
     fontFamily: Unica77 Cohere Web
-    fontSize: 14px
-    fontWeight: 500
-    lineHeight: 1.71
-    letterSpacing: normal
-  caption:
-    fontFamily: Unica77 Cohere Web
-    fontSize: 14px
+    fontSize: 0.875rem
     fontWeight: 400
     lineHeight: 1.4
-    letterSpacing: normal
-  uppercase-label:
-    fontFamily: Unica77 Cohere Web
-    fontSize: 14px
-    fontWeight: 400
-    lineHeight: 1.4
-    letterSpacing: 0.28px
-  mono-label:
-    fontFamily: CohereMono
-    fontSize: 14px
-    fontWeight: 400
-    lineHeight: 1.4
-    letterSpacing: 0.28px
-  micro:
-    fontFamily: Unica77 Cohere Web
-    fontSize: 12px
-    fontWeight: 400
-    lineHeight: 1.4
-    letterSpacing: normal
-  code-micro:
-    fontFamily: CohereMono
-    fontSize: 8px
-    fontWeight: 400
-    lineHeight: 1.4
-    letterSpacing: 0.16px
 
 rounded:
   xs: 4px
@@ -135,21 +72,25 @@ components:
   button-primary:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.canvas}"
-    typography: "{typography.body}"
+    typography: "{typography.text-ui}"
     rounded: "{rounded.pill}"
   button-secondary:
     backgroundColor: transparent
     textColor: "{colors.cohere-black}"
-    typography: "{typography.body}"
-  button-hover:
+    typography: "{typography.text-ui}"
+  button-primary-hover:
+    backgroundColor: "{colors.primary-hover}"
+    textColor: "{colors.canvas}"
+  button-secondary-hover:
     backgroundColor: "{colors.card-border}"
     textColor: "{colors.ink}"
   focus-outline:
     color: "{colors.action-blue}"
     width: 2px
   input-focus:
-    borderColor: "{colors.form-focus}"
-    borderWidth: 1px
+    outlineColor: "{colors.action-blue}"
+    outlineWidth: 2px
+    outlineOffset: -1px
   primary-card:
     backgroundColor: "{colors.canvas}"
     borderColor: "{colors.card-border}"
@@ -189,16 +130,16 @@ Color is used with extreme restraint — the interface is almost entirely black-
 - **Cohere Black** (`#000000`): Primary headline text and maximum-emphasis elements.
 - **Near Black** (`#212121`): Standard body link color — slightly softer than pure black.
 - **Deep Dark** (`#17171c`): A blue-tinted near-black for navigation and dark-section text.
+- **Dark Gray** (`#333337`). Hover background for enabled dark solid buttons.
 
 ### Secondary & Accent
 - **Interaction Blue** (`#1863dc`): The primary interactive accent — appears in focus states and link accents. The sole chromatic action color.
 - **Ring Blue** (`#4c6ee6` at 50%): Tailwind ring color for keyboard focus indicators.
-- **Focus Purple** (`#9b60aa`): Input focus border color — a muted violet.
 
 ### Surface & Background
 - **Pure White** (`#ffffff`): The primary page background and card surface.
 - **Snow** (`#fafafa`): Subtle elevated surfaces and light-section backgrounds.
-- **Lightest Gray** (`#f2f2f2`): Card borders, subtle containment lines, and the shared hover surface for buttons and navigation controls.
+- **Lightest Gray** (`#f2f2f2`). Card borders, subtle containment lines, and the hover surface for secondary buttons and navigation controls.
 
 ### Neutrals & Text
 - **Muted Slate** (`#93939f`): De-emphasized footer links and tertiary text — a cool-toned gray with a slight blue-violet tint.
@@ -219,32 +160,24 @@ Color is used with extreme restraint — the interface is almost entirely black-
 
 ### Hierarchy
 
-| Role | Font | Size | Weight | Line Height | Letter Spacing | Notes |
-|------|------|------|--------|-------------|----------------|-------|
-| Display / Hero | CohereText | 72px (4.5rem) | 400 | 1.00 (tight) | -1.44px | Maximum impact, serif authority |
-| Display Secondary | CohereText | 60px (3.75rem) | 400 | 1.00 (tight) | -1.2px | Large section headings |
-| Section Heading | Unica77 | 48px (3rem) | 400 | 1.20 (tight) | -0.48px | Feature section titles |
-| Sub-heading | Unica77 | 32px (2rem) | 400 | 1.20 (tight) | -0.32px | Card headings, feature names |
-| Feature Title | Unica77 | 24px (1.5rem) | 400 | 1.30 | normal | Smaller section titles |
-| Body Large | Unica77 | 18px (1.13rem) | 400 | 1.40 | normal | Intro paragraphs |
-| Body / Button | Unica77 | 16px (1rem) | 400 | 1.50 | normal | Standard body, button text |
-| Button Medium | Unica77 | 14px (0.88rem) | 500 | 1.71 (relaxed) | normal | Smaller buttons, emphasized labels |
-| Caption | Unica77 | 14px (0.88rem) | 400 | 1.40 | normal | Metadata, descriptions |
-| Uppercase Label | Unica77 / CohereMono | 14px (0.88rem) | 400 | 1.40 | 0.28px | Uppercase section labels |
-| Small | Unica77 | 12px (0.75rem) | 400 | 1.40 | normal | Smallest text, footer links |
-| Code Micro | CohereMono | 8px (0.5rem) | 400 | 1.40 | 0.16px | Tiny uppercase code labels |
+| CSS token | Size at the default browser setting | Use |
+|-----------|-------------------------------------|-----|
+| `--text-ui` | 14px (0.875rem) | Workspace top bar, sidebar, buttons, menus, composer toolbar, and supporting text |
+| `--text-body` | 16px (1rem) | Body text, messages, editable fields, and section headings |
+| `--text-title` | 24px (1.5rem) | Page and document titles, including sign-in and password pages |
 
 ### Principles
-- **Serif for declaration, sans for utility**: CohereText carries the brand voice at display scale — its serif terminals give headlines the authority of published research. Unica77 handles everything functional with Swiss-geometric neutrality.
-- **Negative tracking at scale**: CohereText uses -1.2px to -1.44px letter-spacing at 60–72px, creating dense, impactful text blocks.
-- **Single body weight**: Nearly all Unica77 usage is weight 400. Weight 500 appears only for small button emphasis. The system relies on size and spacing, not weight contrast.
-- **Uppercase code labels**: CohereMono uses uppercase with positive letter-spacing (0.16–0.28px) for technical tags and section markers.
+
+- Use the same three tokens across desktop and mobile. Sizes in rem follow the browser's default font size.
+- Use weight 400 for body text and weight 500 for section headings or emphasized controls. Markdown code inherits its surrounding size.
+- Sign-in and password page titles use CohereText at the title size. Workspace navigation uses the UI size throughout.
 
 ## 4. Component Stylings
 
 ### Buttons
 
-- Hover for enabled buttons and navigation controls: Lightest Gray (`#f2f2f2`) background with Near Black (`#212121`) labels and icons. Dark solid buttons use dark content on the light hover surface.
+- Enabled secondary buttons and navigation controls use a Lightest Gray (`#f2f2f2`) hover background with Near Black (`#212121`) labels and icons.
+- The conversation navigation toggle stays transparent on hover and swaps its icon.
 
 **Ghost / Transparent**
 - Background: transparent (`rgba(255, 255, 255, 0)`)
@@ -254,8 +187,8 @@ Color is used with extreme restraint — the interface is almost entirely black-
 - The primary button style — invisible until interacted with
 
 **Dark Solid**
-- Background: dark/black
-- Text: Pure White
+- The default background is Deep Dark (`#17171c`).
+- The enabled hover background is Dark Gray (`#333337`). Labels and icons stay Pure White (`#ffffff`) in both states.
 - For CTA on light surfaces
 - Pill-shaped or standard radius
 
@@ -273,14 +206,13 @@ Color is used with extreme restraint — the interface is almost entirely black-
 
 ### Inputs & Forms
 - Text: white on dark input, black on light
-- Focus border: Focus Purple (`#9b60aa`) with `1px solid`
-- Focus shadow: red ring (`rgb(179, 0, 0) 0px 0px 0px 2px`) — likely for error state indication
-- Focus outline: Interaction Blue solid 2px
+- 文本输入框、下拉框和多行输入框聚焦时只显示一圈清晰的焦点线。使用 2px 实线 Interaction Blue，`outline-offset: -1px`，原有边框变为透明以保持尺寸。禁止叠加可见边框、外圈或阴影形成双线框。
+- 已触发校验错误的字段聚焦时，同一圈焦点线使用 Error Red。键盘 Tab 导航时焦点线必须可见。
 
 ### Navigation
 - Clean horizontal nav on white or dark background
 - Logo: Cohere wordmark (custom SVG)
-- Links: Dark text at 16px Unica77
+- Links: Dark text at the UI size in Unica77
 - CTA: Dark solid button
 - Mobile: hamburger collapse
 
@@ -335,8 +267,8 @@ Color is used with extreme restraint — the interface is almost entirely black-
 - **Card grouping**: Related content is grouped into 22px-rounded cards, creating natural information clusters.
 
 ### Border Radius Scale
-- Sharp (4px): Navigation elements, small tags, pagination
-- Comfortable (8px): Dialog boxes, secondary containers, small cards
+- Sharp (4px) for other navigation controls, small tags, and pagination.
+- Comfortable (8px) for workspace sidebar navigation links, dialog boxes, secondary containers, and small cards.
 - Generous (16px): Featured containers, medium cards
 - Large (20px): Large feature cards
 - Signature (22px): Primary cards, hero images, main containers — THE Cohere radius
@@ -356,7 +288,7 @@ Color is used with extreme restraint — the interface is almost entirely black-
 
 ### Do
 - Use 22px border-radius on all primary cards and containers — it's the visual signature
-- Use CohereText for display headings (72px, 60px) with negative letter-spacing
+- Use CohereText at the title size for sign-in and password page headings
 - Use Unica77 for all body and UI text at weight 400
 - Keep the palette black-and-white with cool gray borders
 - Use Interaction Blue (#1863dc) only for hover/focus interactive states
@@ -396,7 +328,7 @@ Color is used with extreme restraint — the interface is almost entirely black-
 ### Collapsing Strategy
 - **Navigation**: Full nav collapses to hamburger
 - **Feature grids**: Multi-column → 2-column → single column
-- **Hero text**: 72px → 48px → 32px progressive scaling
+- **Typography**: Use the shared size tokens at every breakpoint
 - **Purple sections**: Maintain full-width, content stacks
 - **Card grids**: 3 → 2 → 1 column
 
@@ -411,24 +343,21 @@ Color is used with extreme restraint — the interface is almost entirely black-
 - Primary Text: "Cohere Black (#000000)"
 - Page Background: "Pure White (#ffffff)"
 - Secondary Text: "Near Black (#212121)"
-- Button Hover: "Lightest Gray (#f2f2f2) with Near Black (#212121)"
+- Dark Solid Button Hover — Dark Gray (`#333337`) with Pure White (`#ffffff`).
+- Secondary Button and Navigation Hover — Lightest Gray (`#f2f2f2`) with Near Black (`#212121`).
 - Focus Accent: "Interaction Blue (#1863dc)"
 - Muted Text: "Muted Slate (#93939f)"
 - Card Borders: "Lightest Gray (#f2f2f2)"
 - Section Borders: "Border Cool (#d9d9dd)"
 
 ### Example Component Prompts
-- "Create a hero section on Pure White (#ffffff) with CohereText at 72px weight 400, line-height 1.0, letter-spacing -1.44px. Cohere Black text. Subtitle in Unica77 at 18px weight 400, line-height 1.4."
-- "Design a feature card with 22px border-radius, 1px solid Lightest Gray (#f2f2f2) border on white. Title in Unica77 at 32px, letter-spacing -0.32px. Body in Unica77 at 16px, Muted Slate (#93939f)."
-- "Build a ghost button: transparent background, Cohere Black text in Unica77 at 16px. On hover, use Lightest Gray (#f2f2f2) behind Near Black (#212121) text. Focus: 2px solid Interaction Blue outline."
-- "Create a deep purple full-width section with white text. CohereText at 60px for the heading. Product screenshot floats within using 22px border-radius."
-- "Design a section label using CohereMono at 14px, uppercase, letter-spacing 0.28px. Muted Slate (#93939f) text."
+- "Set page titles at the title size and section headings at the body size with medium weight. Use the UI size for supporting labels and controls."
 
 ### Iteration Guide
 1. Focus on ONE component at a time
 2. Always use 22px radius for primary cards — "the Cohere card roundness"
-3. Specify the typeface — CohereText for headlines, Unica77 for body, CohereMono for labels
-4. Use Lightest Gray (#f2f2f2) for button and navigation hover. Use Interaction Blue (#1863dc) for keyboard focus and link accents
+3. Specify the typeface — CohereText for authentication titles, Unica77 for the workspace, CohereMono for technical labels
+4. Use Dark Gray (`#333337`) for dark solid button hover and Lightest Gray (`#f2f2f2`) for secondary button and navigation hover. Use Interaction Blue (`#1863dc`) for keyboard focus and link accents.
 5. Keep surfaces white with cool gray borders — no warm tones
 6. Purple is for full-width sections, never card backgrounds
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import TaskPanel from './TaskPanel.vue'
 import ModelPanel from './ModelPanel.vue'
@@ -7,6 +7,7 @@ import DiagnosticsPanel from './DiagnosticsPanel.vue'
 import ProjectPanel from './ProjectPanel.vue'
 import ProjectMembership from './ProjectMembership.vue'
 import AgentPanel from './AgentPanel.vue'
+import PasswordField from './PasswordField.vue'
 import { ApiError, errorMessage, request } from './api'
 
 type User = {
@@ -27,11 +28,13 @@ const user = ref<User | null>(null),
   loading = ref(false),
   error = ref('')
 const notice = ref('')
+const loginPage = computed(() => route.name === 'login')
+const authPage = computed(() => loginPage.value || route.name === 'password')
+const authTitle = computed(() => (loginPage.value ? '登录 iWork' : '修改密码'))
 const username = ref(''),
   password = ref(''),
   newPassword = ref(''),
-  displayName = ref(''),
-  showPassword = ref(false)
+  displayName = ref('')
 const projects = ref<{ id: string; name: string }[]>([])
 const conversations = ref<Conversation[]>([]),
   selected = ref<Conversation | null>(null),
@@ -46,8 +49,23 @@ const conversationRoute = computed(
   () => route.name === 'conversations' || route.name === 'conversation'
 )
 const sidebarCollapsed = ref(false)
+const accountDisclosure = ref<HTMLDetailsElement>()
 const mobileNavigation = ref<HTMLDialogElement>()
+const navigationOpen = ref(false)
 const navigationToggle = ref<HTMLButtonElement>()
+function dismissAccountMenu(event: MouseEvent) {
+  const disclosure = accountDisclosure.value
+  if (disclosure?.open && !event.composedPath().includes(disclosure)) disclosure.open = false
+}
+function closeAccountMenuOnEscape(event: KeyboardEvent) {
+  const disclosure = accountDisclosure.value
+  if (!disclosure?.open || event.defaultPrevented || event.isComposing) return
+  disclosure.open = false
+  if (event.composedPath().includes(disclosure)) {
+    event.preventDefault()
+    disclosure.querySelector('summary')?.focus()
+  }
+}
 function closeNavigation() {
   if (mobileNavigation.value?.open) mobileNavigation.value.close()
 }
@@ -105,15 +123,14 @@ async function loadIdentity() {
   }
   ready.value = true
   loading.value = false
-  await navigate()
+  await navigate(!authPage.value)
 }
-async function navigate() {
+async function navigate(focusHeading = true) {
   if (!ready.value) return
   closeNavigation()
   temporary.value = null
   password.value = ''
   newPassword.value = ''
-  showPassword.value = false
   if (!user.value) {
     if (route.name !== 'login') await router.replace('/login')
     return
@@ -133,8 +150,10 @@ async function navigate() {
   page.value = 0
   if (conversationRoute.value) void loadNavigationProjects()
   await loadPanel()
-  await nextTick()
-  document.querySelector<HTMLElement>('h1')?.focus()
+  if (focusHeading) {
+    await nextTick()
+    document.querySelector<HTMLElement>('h1')?.focus()
+  }
 }
 async function loadNavigationProjects() {
   const ownerId = user.value?.id
@@ -203,7 +222,8 @@ function changePassword() {
   return act(async () => {
     if (
       [...newPassword.value].length < 12 ||
-      new TextEncoder().encode(newPassword.value).length > 72
+      new TextEncoder().encode(newPassword.value).length > 72 ||
+      /\p{Script=Han}/u.test(newPassword.value)
     )
       throw new ApiError(400, 'invalid_password')
     await request('/api/auth/password', 'POST', {
@@ -271,19 +291,28 @@ async function paginate(delta: number) {
   page.value += delta
   await loadPanel()
 }
-watch(() => route.fullPath, navigate)
+watch(
+  () => route.fullPath,
+  () => navigate()
+)
 watch(
   () => route.name,
   (name) => {
     document.title = `${({ 'admin-diagnostics': '运行诊断', projects: '项目空间', project: '项目空间', agents: '我的智能体', login: '登录', password: '修改密码', admin: '用户管理', models: '模型与额度', 'admin-models': '模型管理', conversation: '会话', conversations: '个人会话' } as Record<string, string>)[String(name)] || 'iWork'} · iWork`
-  }
+  },
+  { immediate: true }
 )
-onMounted(loadIdentity)
+onMounted(() => {
+  document.addEventListener('click', dismissAccountMenu, true)
+  return loadIdentity()
+})
+onUnmounted(() => document.removeEventListener('click', dismissAccountMenu, true))
 </script>
 
 <template>
   <div
     :class="{ 'app-shell': workspace, 'sidebar-collapsed': sidebarCollapsed || !conversationRoute }"
+    @keydown.esc="closeAccountMenuOnEscape"
   >
     <header v-if="workspace" class="workspace-topbar">
       <div class="topbar-controls">
@@ -324,6 +353,8 @@ onMounted(loadIdentity)
           class="icon-control mobile-toggle"
           aria-label="打开导航"
           aria-haspopup="dialog"
+          aria-controls="mobile-navigation"
+          :aria-expanded="navigationOpen"
           @click="mobileNavigation?.showModal()"
         >
           <span class="menu-icon" aria-hidden="true"></span>
@@ -358,20 +389,41 @@ onMounted(loadIdentity)
           aria-hidden="true"
         ></span>
       </RouterLink>
-      <details class="workspace-account">
+      <details ref="accountDisclosure" class="workspace-account">
         <summary :aria-label="`账户设置 · ${user?.displayName}`">
-          {{ user?.displayName.slice(0, 1) }}
+          <span class="account-avatar" aria-hidden="true">{{ user?.displayName.slice(0, 1) }}</span>
         </summary>
         <div class="account-menu">
-          <span>{{ user?.displayName }}</span>
-          <RouterLink to="/password">修改密码</RouterLink>
-          <button type="button" class="secondary" :disabled="busy" @click="logout">退出登录</button>
+          <div class="account-menu-identity">
+            <span class="account-avatar" aria-hidden="true">{{
+              user?.displayName.slice(0, 1)
+            }}</span>
+            <span>{{ user?.displayName }}</span>
+          </div>
+          <RouterLink to="/password">
+            <span
+              class="navigation-icon"
+              style="--icon: url('/assets/icons/key-round.svg')"
+              aria-hidden="true"
+            ></span>
+            修改密码
+          </RouterLink>
+          <button type="button" class="secondary" :disabled="busy" @click="logout">
+            <span
+              class="navigation-icon"
+              style="--icon: url('/assets/icons/log-out.svg')"
+              aria-hidden="true"
+            ></span>
+            退出登录
+          </button>
         </div>
       </details>
     </nav>
     <dialog
       v-if="workspace"
+      id="mobile-navigation"
       ref="mobileNavigation"
+      @toggle="navigationOpen = !!mobileNavigation?.open"
       class="mobile-navigation"
       aria-label="工作台导航"
       @close="navigationToggle?.focus()"
@@ -423,7 +475,7 @@ onMounted(loadIdentity)
         <button type="button" class="secondary" :disabled="busy" @click="logout">退出登录</button>
       </div>
     </dialog>
-    <header v-else>
+    <header v-else-if="!authPage">
       <span class="brand">iWork</span>
       <nav v-if="user" aria-label="主导航">
         <template v-if="!user.mustChangePassword">
@@ -441,98 +493,120 @@ onMounted(loadIdentity)
       </nav>
     </header>
     <main
-      :class="{ 'conversation-main': workspace && conversationRoute }"
-      :aria-busy="busy || loading"
+      :class="{ 'conversation-main': workspace && conversationRoute, 'auth-main': authPage }"
+      :aria-busy="!authPage && (busy || loading)"
     >
-      <p v-if="notice" role="status">{{ notice }}</p>
-      <p v-if="error" class="error" role="alert" tabindex="-1">{{ error }}</p>
-      <template v-if="!ready">
+      <p v-if="notice && !authPage" role="status">{{ notice }}</p>
+      <p v-if="error && !authPage" class="error" role="alert" tabindex="-1">{{ error }}</p>
+      <template v-if="!ready && !authPage">
         <h1 tabindex="-1">连接 iWork</h1>
         <p>{{ loading ? '正在连接…' : '请检查服务后重试。' }}</p>
         <button type="button" :disabled="loading" @click="loadIdentity">重试连接</button>
       </template>
-      <section v-else-if="route.name === 'login'" class="auth-panel">
-        <p class="eyebrow">你的工作，从这里开始</p>
-        <h1 tabindex="-1">登录 iWork</h1>
-        <form method="post" action="/api/auth/login" @submit.prevent="login">
-          <label for="username">用户名（必填）</label>
-          <input
-            id="username"
-            v-model="username"
-            name="username"
-            autocomplete="username"
-            autocapitalize="none"
-            autocorrect="off"
-            :spellcheck="false"
-            required
-            :disabled="busy"
+      <section v-else-if="authPage" class="auth-page" aria-labelledby="auth-title" data-enter>
+        <header class="auth-header">
+          <img
+            class="auth-brand"
+            src="/assets/iwork-lockup-black.svg"
+            alt="iWork"
+            width="122"
+            height="40"
           />
-          <label for="password">密码（必填）</label>
-          <input
-            id="password"
-            v-model="password"
-            name="password"
-            :type="showPassword ? 'text' : 'password'"
-            autocomplete="current-password"
-            required
-            :disabled="busy"
-          />
-          <button
-            type="button"
-            class="secondary"
-            :aria-pressed="showPassword"
-            :disabled="busy"
-            @click="showPassword = !showPassword"
+          <nav v-if="!loginPage && user" class="auth-account" aria-label="账号操作">
+            <RouterLink v-if="!user.mustChangePassword" to="/conversations">返回工作台</RouterLink>
+            <span>{{ user.displayName }}</span>
+            <button type="button" class="secondary" :disabled="busy" @click="logout">
+              退出登录
+            </button>
+          </nav>
+        </header>
+        <div class="auth-content">
+          <h1 id="auth-title" tabindex="-1">{{ authTitle }}</h1>
+          <p v-if="notice" class="hint" role="status">{{ notice }}</p>
+          <p v-if="error" class="error" role="alert" tabindex="-1">{{ error }}</p>
+          <p v-if="!ready && !error">正在连接…</p>
+          <button v-else-if="!ready" type="button" @click="loadIdentity">重试连接</button>
+          <form
+            v-else-if="loginPage"
+            :key="route.fullPath"
+            method="post"
+            action="/api/auth/login"
+            @submit.prevent="login"
           >
-            {{ showPassword ? '隐藏密码' : '显示密码' }}
-          </button>
-          <button type="submit" :disabled="busy">{{ busy ? '正在登录…' : '登录' }}</button>
-        </form>
-        <p class="hint">账号由管理员创建。忘记密码时，请联系管理员重置。</p>
-      </section>
-      <section v-else-if="route.name === 'password'" class="auth-panel">
-        <h1 tabindex="-1">修改密码</h1>
-        <p>
-          {{
-            user?.mustChangePassword ? '首次登录，请设置新密码' : '修改后，其他设备需要重新登录。'
-          }}
-        </p>
-        <form method="post" action="/api/auth/password" @submit.prevent="changePassword">
-          <label for="current-password">当前密码（必填）</label>
-          <input
-            id="current-password"
-            v-model="password"
-            name="currentPassword"
-            :type="showPassword ? 'text' : 'password'"
-            autocomplete="current-password"
-            required
-            :disabled="busy"
-          />
-          <label for="new-password">新密码（必填）</label>
-          <p id="password-help" class="hint">
-            至少 12 个字符，最多 72 个 UTF-8 字节（中文通常每字占 3 字节）。
+            <div class="auth-field">
+              <label for="username">用户名</label>
+              <input
+                id="username"
+                v-model="username"
+                name="username"
+                autocomplete="username"
+                autocapitalize="none"
+                autocorrect="off"
+                :spellcheck="false"
+                enterkeyhint="next"
+                required
+                :disabled="busy"
+              />
+            </div>
+            <PasswordField
+              id="password"
+              v-model="password"
+              name="password"
+              label="密码"
+              autocomplete="current-password"
+              enterkeyhint="go"
+              :disabled="busy"
+            />
+            <button type="submit" :disabled="busy">{{ busy ? '正在登录…' : '登录' }}</button>
+            <span class="auth-progress" role="status">{{ busy ? '正在登录…' : '' }}</span>
+          </form>
+          <template v-else-if="user">
+            <p class="hint">
+              {{
+                user.mustChangePassword
+                  ? '首次登录，请设置新密码。'
+                  : '修改后，其他设备需要重新登录。'
+              }}
+            </p>
+            <form
+              :key="route.fullPath"
+              method="post"
+              action="/api/auth/password"
+              @submit.prevent="changePassword"
+            >
+              <PasswordField
+                id="current-password"
+                v-model="password"
+                name="currentPassword"
+                label="当前密码"
+                autocomplete="current-password"
+                enterkeyhint="next"
+                :disabled="busy"
+              />
+              <PasswordField
+                id="new-password"
+                v-model="newPassword"
+                name="newPassword"
+                label="新密码"
+                autocomplete="new-password"
+                enterkeyhint="go"
+                described-by="password-help"
+                :disabled="busy"
+              >
+                <p id="password-help" class="hint">
+                  至少 12 个字符，不得包含汉字。只用英文字母、数字和常用符号时，最多 72 个字符。
+                </p>
+              </PasswordField>
+              <button type="submit" :disabled="busy">
+                {{ busy ? '正在保存…' : '保存新密码' }}
+              </button>
+              <span class="auth-progress" role="status">{{ busy ? '正在保存…' : '' }}</span>
+            </form>
+          </template>
+          <p v-if="ready && loginPage" class="hint login-help">
+            开通账号或重置密码，请联系管理员。
           </p>
-          <input
-            id="new-password"
-            v-model="newPassword"
-            name="newPassword"
-            :type="showPassword ? 'text' : 'password'"
-            autocomplete="new-password"
-            aria-describedby="password-help"
-            required
-            :disabled="busy"
-          />
-          <button
-            type="button"
-            class="secondary"
-            :aria-pressed="showPassword"
-            :disabled="busy"
-            @click="showPassword = !showPassword"
-          >
-            {{ showPassword ? '隐藏密码' : '显示密码' }}
-          </button>
-          <button type="submit" :disabled="busy">{{ busy ? '正在保存…' : '保存新密码' }}</button>
-        </form>
+        </div>
       </section>
       <section v-else-if="route.name === 'admin'">
         <h1 tabindex="-1">用户管理</h1>

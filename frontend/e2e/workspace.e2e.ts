@@ -51,6 +51,52 @@ async function expectComposerLayout(page: Page) {
   expect(send.width).toBe(send.height)
 }
 
+test('dismisses the account menu while preserving selection in conversation content', async ({
+  page,
+}) => {
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    const responses: Record<string, unknown> = {
+      '/api/auth/me': user,
+      '/api/conversations/first': conversation,
+      '/api/conversations/first/tasks': emptyTaskPage,
+      '/api/conversations/first/messages': {
+        items: [{ id: 1, taskId: 'first-task', role: 'user', content: 'Copyable' }],
+        hasMore: false,
+      },
+      '/api/models': [],
+    }
+    return route.fulfill({ json: envelope(responses[path] ?? emptyPage) })
+  })
+
+  await page.goto('/#/conversations/first')
+  const message = page.getByText('Copyable', { exact: true })
+  await expect(message).toBeVisible()
+  const avatar = page.getByLabel('账户设置 · Alice')
+  const menu = page.locator('.account-menu')
+  const password = menu.getByRole('link', { name: '修改密码' })
+  await avatar.click()
+  await expect(menu).toBeVisible()
+  await menu.getByText('Alice', { exact: true }).dblclick()
+  await expect(menu).toBeVisible()
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe('')
+  await password.hover()
+  const radius = await avatar.evaluate((el) => getComputedStyle(el).borderRadius)
+  await expect(password).toHaveCSS('border-radius', radius)
+  await expect(menu.getByRole('button', { name: '退出登录' })).toHaveCSS('border-radius', radius)
+  await expect(page.getByRole('link', { name: '新建会话' })).toHaveCSS('user-select', 'none')
+  await password.focus()
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+  await expect(avatar).toBeFocused()
+  await avatar.press('Enter')
+  await expect(menu).toHaveCSS('animation-name', 'fade-up')
+  await message.dblclick()
+  await expect(menu).toBeHidden()
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe('Copyable')
+  await expect(page.locator('#task-message')).toHaveCSS('user-select', 'text')
+})
+
 test('queues consecutive follow-ups and switches between pause and send', async ({ page }) => {
   const submissions: {
     requestId: string
@@ -247,6 +293,12 @@ for (const confirmByPolling of [false, true]) {
       await route.fulfill({ status, json: envelope(data) })
     })
     await page.goto('/#/conversations')
+    const heading = page.getByRole('heading', { name: '新会话' })
+    await expect(heading).toBeFocused()
+    await expect(heading).toHaveCSS('outline-style', 'none')
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('link', { name: '个人会话' })).toBeFocused()
+    await expect(page.getByRole('link', { name: '个人会话' })).toHaveCSS('outline-style', 'solid')
     await page.locator('#task-model').selectOption('model')
     await expectComposerLayout(page)
     const tools = page.getByRole('button', { name: /^资料/ })
@@ -290,17 +342,24 @@ for (const confirmByPolling of [false, true]) {
     await expect(message).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
     const send = page.getByRole('button', { name: '提交任务' })
     if (!confirmByPolling) {
-      for (const control of [
-        page.locator('.workspace-rail > a').first(),
-        page.getByRole('button', { name: '切换导航' }),
-        tools,
-        send,
-      ]) {
-        await control.hover()
-        await expect(control).toHaveCSS('background-color', 'rgb(242, 242, 242)')
-        await expect(control).toHaveCSS('color', 'rgb(33, 33, 33)')
-      }
-      await expect(send.locator('img')).toHaveCSS('filter', 'none')
+      const railLink = page.getByRole('link', { name: '个人会话' })
+      await expect(railLink).toHaveCSS('background-color', 'rgb(229, 231, 235)')
+      await railLink.hover()
+      await expect(railLink).toHaveCSS('background-color', 'rgb(242, 242, 242)')
+      await expect(railLink).toHaveCSS('width', '40px')
+      await expect(railLink).toHaveCSS('height', '40px')
+      await expect(railLink).toHaveCSS('border-radius', '8px')
+      await tools.hover()
+      await expect(tools).toHaveCSS('background-color', 'rgb(242, 242, 242)')
+      await expect(tools).toHaveCSS('color', 'rgb(33, 33, 33)')
+      const toggle = page.getByRole('button', { name: '切换导航' })
+      await toggle.hover()
+      await expect(toggle).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(toggle.locator('.workspace-toggle-icon')).toHaveCSS('opacity', '1')
+      await send.hover()
+      await expect(send).toHaveCSS('background-color', 'rgb(51, 51, 55)')
+      await expect(send).toHaveCSS('color', 'rgb(255, 255, 255)')
+      await expect(send.locator('img')).toHaveCSS('filter', 'invert(1)')
     }
     await send.click()
     await expect(page.getByRole('button', { name: '重试确认' })).toBeVisible()

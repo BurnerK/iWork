@@ -551,10 +551,7 @@ onUnmounted(() => {
       @scroll.passive="trackScroll"
     >
       <p v-if="error" role="alert">{{ error }}</p>
-      <div v-if="!conversationId" class="conversation-welcome">
-        <h2>今天想推进哪件事？</h2>
-      </div>
-      <p v-else-if="!messages.length && !loading">暂时没有消息。</p>
+      <p v-if="conversationId && !messages.length && !loading">暂时没有消息。</p>
       <button v-if="moreMessages" type="button" class="secondary" :disabled="loading" @click="load">
         继续加载消息
       </button>
