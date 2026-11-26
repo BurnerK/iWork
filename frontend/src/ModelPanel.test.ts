@@ -36,12 +36,17 @@ it('clears the draft when cancelling model editing', async () => {
   await flushPromises()
   await panel
     .findAll('button')
-    .find((button) => button.text() === '编辑 写作模型')!
+    .find((button) => button.attributes('aria-label') === '编辑 写作模型')!
     .trigger('click')
   expect((panel.get('#model-name').element as HTMLInputElement).value).toBe('写作模型')
   await panel
     .findAll('button')
     .find((button) => button.text() === '取消编辑')!
+    .trigger('click')
+  expect(panel.find('#model-name').exists()).toBe(false)
+  await panel
+    .findAll('button')
+    .find((button) => button.text() === '添加模型')!
     .trigger('click')
   expect((panel.get('#model-name').element as HTMLInputElement).value).toBe('')
   expect(panel.text()).toContain('添加模型')
@@ -101,6 +106,10 @@ it('lets administrators save a model reference without accepting a secret', asyn
   vi.stubGlobal('fetch', fetch)
   const panel = mount(ModelPanel, { props: { admin: true } })
   await flushPromises()
+  await panel
+    .findAll('button')
+    .find((button) => button.text() === '添加模型')!
+    .trigger('click')
   await panel.get('#model-name').setValue('写作')
   await panel.get('#model-url').setValue('https://models.example.test/v1')
   await panel.get('#model-upstream').setValue('writer')
@@ -165,6 +174,10 @@ it('clears the previous user details when paging the user selector', async () =>
   )
   const panel = mount(ModelPanel, { props: { admin: true } })
   await flushPromises()
+  await panel
+    .findAll('button')
+    .find((button) => button.text() === '用户授权与额度')!
+    .trigger('click')
   await panel.get('#model-user').setValue('alice')
   await panel.get('form[aria-label="选择用户"]').trigger('submit')
   await flushPromises()
