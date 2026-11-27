@@ -725,15 +725,6 @@ onUnmounted(() => {
       >
         较早的任务
       </button>
-      <button
-        v-if="conversationId"
-        type="button"
-        class="secondary"
-        :disabled="loading"
-        @click="load"
-      >
-        刷新任务
-      </button>
     </div>
     <button
       v-if="showLatest"
