@@ -454,13 +454,17 @@ components:
   schemas:
     io.iwork.conversation.TaskService.TaskPage:
       type: object
-      required: [items, hasMore, queuedCount, queuePaused, queuePauseVersion, queuedItems, confirmedRequestId]
+      required: [items, hasMore, queuedCount, queuePaused, queuePauseVersion, queuedItems, previousParts, confirmedRequestId]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/io.iwork.conversation.TaskService.Task'}}
         hasMore: {type: boolean}
         queuedCount: {type: integer, format: int32, minimum: 0}
         queuePaused: {type: boolean}
         queuePauseVersion: {type: integer, format: int64, minimum: 0}
+        previousParts:
+          type: object
+          description: 按原回复任务 ID 返回此前各次执行的有序内容，当前执行通过任务快照和观察流返回。
+          additionalProperties: {$ref: '#/components/schemas/io.iwork.conversation.ReplyParts'}
         queuedItems: {type: array, items: {$ref: '#/components/schemas/io.iwork.conversation.TaskService.QueuedItem'}}
         confirmedRequestId: {type: string, nullable: true, description: requestId 匹配本会话已受理任务时返回该值，否则返回 null}
     io.iwork.conversation.TaskService.QueuedItem:

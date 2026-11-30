@@ -615,6 +615,22 @@ public class CancellationClosureTest {
                         .path("items");
         assertThat(continuedMessages).hasSize(2);
         assertThat(continuedMessages.get(1).path("content").asString()).isEqualTo("文档已准备已记录");
+        var replyParts = continuedMessages.get(1).path("partsSnapshot").path("parts");
+        assertThat(replyParts.isArray()).isTrue();
+        var textParts = new java.util.ArrayList<String>();
+        for (var part : replyParts)
+            if (part.path("kind").asString().equals("text"))
+                textParts.add(part.path("text").asString());
+        assertThat(textParts).containsExactly("文档已准备", "已记录");
+        var previousParts =
+                json.readTree(admin.request("GET", conversationPath + "/tasks", null, false).body())
+                        .path("previousParts")
+                        .path(first)
+                        .path("parts");
+        assertThat(previousParts.toString()).contains("文档已准备").doesNotContain("已记录");
+        assertThat(admin.request("GET", "/api/tasks/" + first + "/ag-ui", null, false).body())
+                .contains("iwork.parts_snapshot");
+        assertThat(preparedRuns).containsEntry(first, 1).containsEntry(successor, 1);
         assertThat(taskStatus(admin, followUp)).isEqualTo("QUEUED");
         String previousPause = queueResumePath(admin, conversationPath);
         resumeQueueTwice(admin, previousPause);

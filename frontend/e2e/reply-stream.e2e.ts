@@ -684,3 +684,113 @@ for (const saveFailed of [false, true]) {
     await expect(page.getByRole('button', { name: /版本 1/ })).toHaveCount(0)
   })
 }
+
+test('continues a paused reply once and keeps both attempts readable after cancellation', async ({
+  page,
+}) => {
+  const part = (id: string, text: string) => ({
+    id,
+    kind: 'text',
+    status: 'completed',
+    text,
+    truncated: false,
+  })
+  const prefix = part('first-text', '已经写下的第一段。')
+  const suffix = part('next-text', '继续写下的第二段。')
+  const stoppedTool = {
+    id: 'old-read',
+    kind: 'tool',
+    status: 'interrupted',
+    text: '',
+    truncated: false,
+    tool: {
+      id: 'old-read',
+      name: 'read_task_material',
+      materialLabel: '工作记录',
+      status: 'RUNNING',
+    },
+  }
+  const before = { taskId: 'first', revision: 2, parts: [prefix, stoppedTool] }
+  let state = 'PAUSED'
+  let historical = false
+  let finishRefresh!: () => void
+  const refresh = new Promise<void>((resolve) => {
+    finishRefresh = resolve
+  })
+  let writes = 0
+  await page.route('**/api/**', async (route) => {
+    const { pathname, searchParams } = new URL(route.request().url())
+    if (pathname.endsWith('/continue') || pathname.endsWith('/cancel')) {
+      expect(route.request().method()).toBe('POST')
+      state = pathname.endsWith('/continue') ? 'RUNNING' : 'CANCELLED'
+      writes++
+    }
+    const task = {
+      id: state === 'PAUSED' ? 'first' : 'next',
+      requestId: 'request',
+      replyTaskId: 'first',
+      status: state,
+      executionState: state === 'RUNNING' ? 'RUNNING' : 'STOPPED',
+      partsSnapshot: state === 'PAUSED' ? before : { taskId: 'next', revision: 1, parts: [suffix] },
+    }
+    let data: unknown = { items: [], hasMore: false }
+    if (pathname === '/api/auth/me')
+      data = { id: 'alice', displayName: 'Alice', role: 'USER', mustChangePassword: false }
+    if (pathname === '/api/auth/csrf') data = { token: 'test-token' }
+    if (pathname === '/api/models') data = []
+    if (pathname === '/api/conversations/report')
+      data = { id: 'report', title: '工作记录', updatedAt: '2026-11-20T00:00:00Z' }
+    if (pathname.endsWith('/report/tasks') && state === 'RUNNING') await refresh
+    if (pathname.endsWith('/report/tasks'))
+      data = {
+        ...emptyTaskPage,
+        items: historical ? [] : [task],
+        previousParts: state === 'PAUSED' ? {} : { first: before },
+      }
+    if (pathname.endsWith('/report/messages'))
+      data = {
+        items: [
+          { id: 1, taskId: 'first', role: 'user', content: '写一份工作记录' },
+          {
+            id: 2,
+            taskId: 'first',
+            role: 'assistant',
+            content: prefix.text,
+            partsSnapshot: before,
+          },
+          ...(state === 'CANCELLED'
+            ? [
+                {
+                  id: 3,
+                  taskId: 'first',
+                  role: 'assistant',
+                  content: prefix.text + suffix.text,
+                  partsSnapshot: { ...before, parts: [...before.parts, suffix] },
+                },
+              ]
+            : []),
+        ].filter((item) => item.id > Number(searchParams.get('after'))),
+        hasMore: false,
+      }
+    if (pathname.endsWith('/continue') || pathname.endsWith('/cancel')) data = task
+    if (pathname.endsWith('/ag-ui'))
+      return route.fulfill({ contentType: 'text/event-stream', body: '' })
+    await route.fulfill({ json: { success: true, data, error: null } })
+  })
+  await page.goto('/#/conversations/report')
+  await expect(page.getByText('已暂停', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.getByText(prefix.text, { exact: true })).toHaveCount(1)
+  await page.getByRole('button', { name: '继续回答', exact: true }).click()
+  await expect(page.getByText(suffix.text, { exact: true })).toBeVisible()
+  await expect(page.getByText(prefix.text, { exact: true })).toHaveCount(1)
+  await expect(page.getByText('工作记录 · 读取已中止')).toBeVisible()
+  finishRefresh()
+  await page.getByRole('button', { name: '取消任务', exact: true }).click()
+  await expect(page.getByText('已取消', { exact: true })).toBeVisible()
+  historical = true
+  await page.reload()
+  await expect(page.getByText(prefix.text, { exact: true })).toHaveCount(1)
+  await expect(page.getByText(suffix.text, { exact: true })).toHaveCount(1)
+  expect(writes).toBe(2)
+})

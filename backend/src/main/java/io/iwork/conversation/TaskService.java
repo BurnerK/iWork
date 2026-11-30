@@ -367,7 +367,7 @@ public class TaskService implements ApplicationRunner {
             PublishedVersion publishedVersion,
             ReplyParts partsSnapshot) {}
 
-    private record StoredMessage(Message message, String replyTaskId) {}
+    private record StoredMessage(Message message, String replyTaskId, boolean continued) {}
 
     public record Page<T>(List<T> items, boolean hasMore) {}
 
@@ -380,6 +380,7 @@ public class TaskService implements ApplicationRunner {
             boolean queuePaused,
             long queuePauseVersion,
             List<QueuedItem> queuedItems,
+            Map<String, ReplyParts> previousParts,
             String confirmedRequestId) {}
 
     private record QueueHead(String taskId, String conversationId, Caller caller) {}
@@ -564,6 +565,14 @@ public class TaskService implements ApplicationRunner {
                                             Long.class,
                                             conversationId)),
                             queuedItems,
+                            replyHistory(
+                                    conversationId,
+                                    rows.stream()
+                                            .limit(20)
+                                            .filter(task -> !task.replyTaskId().equals(task.id()))
+                                            .map(Task::replyTaskId)
+                                            .toList(),
+                                    true),
                             confirmed);
                 });
     }
@@ -670,6 +679,73 @@ public class TaskService implements ApplicationRunner {
                 conversationId);
     }
 
+    private Map<String, ReplyParts> replyHistory(
+            String conversationId, List<String> roots, boolean predecessorsOnly) {
+        if (roots.isEmpty()) return Map.of();
+        var history = new HashMap<String, ReplyParts>();
+        var prefixes = new HashMap<String, String>();
+        var parameters = new ArrayList<Object>();
+        parameters.add(conversationId);
+        parameters.addAll(roots);
+        parameters.addAll(roots);
+        var placeholders = String.join(",", Collections.nCopies(roots.size(), "?"));
+        db.query(
+                """
+                SELECT t.id,COALESCE(t.reply_task_id,t.id) AS root_id,t.parts_snapshot,t.tool_progress,m.content
+                FROM tasks t LEFT JOIN messages m ON m.task_id=t.id AND m.role='assistant'
+                WHERE t.conversation_id=? AND (t.id IN (%s) OR t.reply_task_id IN (%s))
+                """
+                                .formatted(placeholders, placeholders)
+                        + (predecessorsOnly
+                                ? " AND EXISTS (SELECT 1 FROM tasks n WHERE n.continued_from_id=t.id)"
+                                : "")
+                        + " ORDER BY t.created_at,t.id",
+                row -> {
+                    String root = row.getString("root_id");
+                    String id = row.getString("id");
+                    var snapshot = readParts(row.getString("parts_snapshot"));
+                    String content = row.getString("content");
+                    var previous = history.get(root);
+                    var parts =
+                            previous == null ? new ArrayList<ReplyParts.Part>() : previous.parts();
+                    if (snapshot != null) parts.addAll(snapshot.parts());
+                    else {
+                        var tools = new LinkedHashMap<String, ToolProgress>();
+                        for (var tool : toolProgress(row.getString("tool_progress")))
+                            tools.put(tool.id(), tool);
+                        for (var tool : tools.values())
+                            parts.add(
+                                    new ReplyParts.Part(
+                                            tool.id(),
+                                            "tool",
+                                            tool.status().equals("RUNNING")
+                                                    ? "interrupted"
+                                                    : "completed",
+                                            "",
+                                            false,
+                                            tool));
+                        if (content != null) {
+                            String prefix = prefixes.getOrDefault(root, "");
+                            String added =
+                                    content.startsWith(prefix)
+                                            ? content.substring(prefix.length())
+                                            : content;
+                            if (!added.isEmpty())
+                                parts.add(
+                                        new ReplyParts.Part(
+                                                id + "-legacy", "text", "completed", added, false));
+                        }
+                    }
+                    if (content != null) prefixes.put(root, content);
+                    long revision =
+                            (previous == null ? 0 : previous.revision())
+                                    + (snapshot == null ? 1 : snapshot.revision());
+                    history.put(root, new ReplyParts(root, revision, parts));
+                },
+                parameters.toArray());
+        return history;
+    }
+
     public Page<Message> messages(Caller caller, String conversationId, long after) {
         if (after < 0) throw new ApiFailure(400, "invalid_pagination");
         conversation(caller, conversationId, false);
@@ -678,7 +754,10 @@ public class TaskService implements ApplicationRunner {
                 db.query(
                         """
                         SELECT m.*, COALESCE(t.reply_task_id,t.id) AS reply_task_id,
-                               CASE WHEN m.role='assistant' AND t.continued_from_id IS NULL THEN t.parts_snapshot END AS parts_snapshot
+                               CASE WHEN m.role='assistant' OR NOT EXISTS
+                                     (SELECT 1 FROM messages a WHERE a.task_id=t.id AND a.role='assistant')
+                                    THEN t.parts_snapshot END AS parts_snapshot,
+                               EXISTS (SELECT 1 FROM tasks n WHERE n.continued_from_id=COALESCE(t.reply_task_id,t.id)) AS continued
                         FROM messages m JOIN tasks t ON t.id=m.task_id
                         WHERE m.conversation_id=? AND m.id>? AND (
                             m.role='user' OR NOT EXISTS (
@@ -697,10 +776,24 @@ public class TaskService implements ApplicationRunner {
                                                 r.getTimestamp("created_at").toInstant(),
                                                 null,
                                                 readParts(r.getString("parts_snapshot"))),
-                                        r.getString("reply_task_id")),
+                                        r.getString("reply_task_id"),
+                                        r.getBoolean("continued")),
                         conversationId,
                         after);
         var page = rows.stream().limit(100).toList();
+        var history =
+                replyHistory(
+                        conversationId,
+                        page.stream()
+                                .filter(StoredMessage::continued)
+                                .map(StoredMessage::replyTaskId)
+                                .distinct()
+                                .toList(),
+                        false);
+        var assistantRoots = new HashSet<String>();
+        for (var stored : page)
+            if (stored.message().role().equals("assistant"))
+                assistantRoots.add(stored.replyTaskId());
         var versions =
                 documents.publishedVersions(
                         caller,
@@ -723,7 +816,13 @@ public class TaskService implements ApplicationRunner {
                                             message.role().equals("assistant")
                                                     ? versions.get(message.taskId())
                                                     : null,
-                                            message.partsSnapshot());
+                                            message.role().equals("user")
+                                                            && assistantRoots.contains(
+                                                                    stored.replyTaskId())
+                                                    ? null
+                                                    : history.getOrDefault(
+                                                            stored.replyTaskId(),
+                                                            message.partsSnapshot()));
                                 })
                         .toList(),
                 rows.size() > 100);

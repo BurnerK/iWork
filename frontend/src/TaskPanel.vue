@@ -44,6 +44,8 @@ type Message = {
   publishedVersion?: PublishedVersion | null
 }
 type Page<T> = { items: T[]; hasMore: boolean }
+type TaskPage = Page<Task> & { previousParts?: Record<string, ReplyPartsSnapshot> }
+const previousParts = reactive(new Map<string, ReplyPartsSnapshot['parts']>())
 type QueuedItem = { id: string; summary: string }
 const models = ref<{ id: string; name: string }[]>([]),
   modelId = ref(''),
@@ -237,9 +239,9 @@ const turns = computed(() => {
   >()
   for (const message of messages.value) {
     const group = groups.get(message.taskId) ?? {}
+    if (message.partsSnapshot) group.parts = message.partsSnapshot.parts
     if (message.role === 'user') group.prompt = message
     else {
-      group.parts = message.partsSnapshot?.parts
       group.reply = message
       group.publishedVersion = message.publishedVersion
     }
@@ -252,7 +254,9 @@ const turns = computed(() => {
     const observed = liveParts.value
     const snapshot =
       observed?.taskId === task.id && task.status === 'RUNNING' ? observed : task.partsSnapshot
-    if (!task.replyTaskId || task.replyTaskId === task.id) group.parts = snapshot?.parts
+    const previous = previousParts.get(key) ?? []
+    if (snapshot) group.parts = [...previous, ...snapshot.parts]
+    else if (!group.parts?.length && previous.length) group.parts = previous
     group.publishedVersion =
       task.status === 'COMPLETED' ? (group.publishedVersion ?? task.publishedVersion) : null
     const saved = task.toolProgress ?? []
@@ -285,7 +289,7 @@ async function load() {
       ? `?requestId=${encodeURIComponent(pending.value.requestId)}`
       : ''
     const recent = await request<
-      Page<Task> & {
+      TaskPage & {
         queuedItems: QueuedItem[]
         queuePaused: boolean
         queuePauseVersion: number
@@ -298,6 +302,8 @@ async function load() {
     )
     if (disposed) return
     if (taskRevision === executionRevision) {
+      for (const [id, history] of Object.entries(recent.previousParts ?? {}))
+        previousParts.set(id, history.parts)
       const recentReplies = new Set(recent.items.map(replyId))
       tasks.value = [
         ...recent.items,
@@ -466,6 +472,9 @@ async function actOnReply(task: Task, action: 'cancel' | 'pause' | 'continue') {
     if (disposed) return
     executionRevision++
     if (action === 'continue') {
+      const key = replyId(task)
+      const saved = turns.value.get(key)?.parts
+      if (saved && updated.id !== task.id) previousParts.set(key, saved)
       tasks.value = tasks.value.map((item) => (item.id === task.id ? updated : item))
     }
     await load()
@@ -485,9 +494,11 @@ async function earlierTasks() {
   if (busy.value) return
   busy.value = true
   try {
-    const result = await request<Page<Task>>(
+    const result = await request<TaskPage>(
       `/api/conversations/${conversationId.value}/tasks?page=${taskPage.value + 1}`
     )
+    for (const [id, history] of Object.entries(result.previousParts ?? {}))
+      previousParts.set(id, history.parts)
     taskPage.value++
     moreTasks.value = result.hasMore
     tasks.value.push(
@@ -618,7 +629,12 @@ onUnmounted(() => {
                   />
                   <MarkdownContent v-else-if="part.kind === 'text'" :content="part.text" />
                   <p v-else-if="part.tool" class="tool-card" aria-live="polite">
-                    {{ toolLabel(part.tool, turn.task?.status ?? '') }}
+                    {{
+                      toolLabel(
+                        part.tool,
+                        part.status === 'interrupted' ? 'STOPPED' : (turn.task?.status ?? '')
+                      )
+                    }}
                   </p>
                   <p v-if="part.truncated" class="hint">此段内容已截断</p>
                 </template>
@@ -792,7 +808,7 @@ onUnmounted(() => {
         </div>
         <details>
           <summary ref="queueSummary">
-            <span v-if="queuedItems.length > 1">{{ queuedItems.length }} 条待发送 · </span>
+            <span>{{ queuedItems.length }} 条待发送 · </span>
             {{ queuedItems[0]?.summary }}
           </summary>
           <ol role="list" aria-label="待发送消息">

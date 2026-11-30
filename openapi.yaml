@@ -3236,6 +3236,7 @@ components:
       - confirmedRequestId
       - hasMore
       - items
+      - previousParts
       - queuePauseVersion
       - queuePaused
       - queuedCount
@@ -3252,6 +3253,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/io.iwork.conversation.TaskService.Task"
+        previousParts:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/io.iwork.conversation.ReplyParts"
+          description: 按原回复任务 ID 返回此前各次执行的有序内容，当前执行通过任务快照和观察流返回。
         queuePauseVersion:
           minimum: 0
           type: integer

@@ -155,6 +155,7 @@ const diagnostic = z.object({
 })
 const page = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), hasMore: flag })
 const taskPage = page(task).extend({
+  previousParts: z.record(text, replyPartsSnapshot).optional(),
   queuedCount: number.int().nonnegative(),
   queuePaused: flag,
   queuePauseVersion: number.int().nonnegative(),

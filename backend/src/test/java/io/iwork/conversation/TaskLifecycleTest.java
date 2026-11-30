@@ -440,6 +440,10 @@ class TaskLifecycleTest {
                                         false)
                                 .statusCode())
                 .isEqualTo(404);
+        assertThat(
+                        ordinary.request("POST", "/api/tasks/" + taskId + "/continue", null, true)
+                                .statusCode())
+                .isEqualTo(404);
         assertThat(ordinary.submitRun(cid, body).statusCode()).isEqualTo(404);
         var ownConversation = ordinary.request("POST", "/api/conversations", "{}", true);
         var ownId = json.readTree(ownConversation.body()).get("id").asString();

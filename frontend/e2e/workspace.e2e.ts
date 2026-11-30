@@ -202,7 +202,7 @@ test('queues consecutive follow-ups and switches between pause and send', async 
   await expect(pause).toBeEnabled()
   const queue = composer.locator('.composer-queue')
   const summary = queue.locator('summary')
-  await expect(summary).toHaveText('第一条追问')
+  await expect(summary).toHaveText('1 条待发送 · 第一条追问')
   await message.fill('第二条追问')
   await message.press('Enter')
   await expect(message).toBeEmpty()
