@@ -631,9 +631,14 @@ onUnmounted(() => {
               <template v-if="turn.parts?.length">
                 <template v-for="part in turn.parts" :key="part.id">
                   <ReasoningPart
-                    v-if="part.kind === 'reasoning' && part.text"
+                    v-if="part.kind === 'reasoning' && (part.text || part.status === 'streaming')"
                     :text="part.text"
-                    :live="turn.task?.status === 'RUNNING'"
+                    :status="
+                      part.status === 'streaming' && turn.task?.status !== 'RUNNING'
+                        ? 'interrupted'
+                        : part.status
+                    "
+                    :duration-ms="part.durationMs"
                   />
                   <MarkdownContent v-else-if="part.kind === 'text'" :content="part.text" />
                   <p v-else-if="part.tool" class="tool-card">

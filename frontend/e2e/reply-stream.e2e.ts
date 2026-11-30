@@ -166,9 +166,9 @@ for (const width of [390, 1280]) {
     )
     await expect(page.getByText(intro, { exact: true })).toBeVisible()
     const thoughts = page.getByRole('button', { name: '思考过程' })
-    await expect(thoughts).toHaveCount(2)
-    await thoughts.nth(1).press('Enter')
-    await expect(thoughts.nth(1)).toHaveAttribute('aria-expanded', 'false')
+    await expect(thoughts).toHaveCount(1)
+    await expect(page.getByText('思考中…')).toBeVisible()
+    await expect(page.getByText('整理', { exact: true })).toBeVisible()
     await page.evaluate(() => {
       for (const data of [
         { type: 'REASONING_MESSAGE_CONTENT', messageId: 'thought2', delta: '答案' },
@@ -178,7 +178,11 @@ for (const width of [390, 1280]) {
         window.dispatchEvent(new CustomEvent('reply', { detail: JSON.stringify(data) }))
     })
     await expect(page.getByText('整理答案', { exact: true })).toBeHidden()
-    await expect(page.getByText('核对条款', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: /^已思考/ })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
+    await expect(page.getByText('核对条款', { exact: true })).toBeHidden()
     const sendDelta = (delta: string) =>
       page.evaluate((delta) => {
         window.dispatchEvent(
@@ -227,9 +231,23 @@ for (const width of [390, 1280]) {
     await expect(turn.locator('p').first()).toContainText('请分析这件事')
     await expect(turn.locator('.markdown-content')).toHaveText([intro, /本次回复/])
     await expect(thoughts.nth(1)).toHaveAttribute('aria-expanded', 'false')
+    const fold = turn.locator('.reasoning-fold').nth(1)
+    await fold.evaluate((el) => {
+      el.addEventListener('transitionrun', (event) => {
+        if ((event as TransitionEvent).propertyName === 'grid-template-rows')
+          el.setAttribute('data-motion', el.classList.contains('expanded') ? 'opening' : 'closing')
+      })
+    })
     await thoughts.nth(1).press('Space')
+    await expect(fold).toHaveAttribute('data-motion', 'opening')
+    await fold.evaluate((el) =>
+      Promise.all(el.getAnimations().map((animation) => animation.finished)).then(() => undefined)
+    )
     await expect(page.getByText('整理答案', { exact: true })).toBeVisible()
     await expect(ordered.locator('.markdown-content, .tool-card')).toHaveText(blockText)
+    await thoughts.nth(1).press('Space')
+    await expect(fold).toHaveAttribute('data-motion', 'closing')
+    await expect(fold).toBeHidden()
     await expect(page.getByRole('heading', { name: '先前回复' })).toBeAttached()
   })
 }

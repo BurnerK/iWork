@@ -24,7 +24,8 @@ try {
 
   const working = (tab) => tab.locator('.tool-card').filter({ hasText: /读取中|正在读取/ })
   await expect(working(page)).toBeVisible()
-  const thoughts = page.getByRole('button', { name: '思考过程' })
+  const thoughts = page.getByRole('button', { name: /思考过程|已思考/ })
+  await thoughts.first().press('Enter')
   await expect(page.getByText('先核对资料', { exact: true })).toBeVisible()
   await thoughts.first().press('Enter')
   const second = await context.newPage()

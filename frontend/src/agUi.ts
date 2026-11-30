@@ -84,6 +84,7 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
       if (!taskId || typeof EventSource === 'undefined') return
       const stream = new EventSource(`/api/tasks/${encodeURIComponent(taskId)}/ag-ui`)
       let ordered: ReplyPartsSnapshot | undefined
+      const reasoningStarts = new Map<string, number>()
       let content = ''
       let events: ToolProgress[] = []
       let closed = false
@@ -103,6 +104,7 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
         }
         switch (update?.type) {
           case 'RUN_STARTED':
+            reasoningStarts.clear()
             ordered = undefined
             content = ''
             events = []
@@ -144,6 +146,8 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
               typeof update.messageId === 'string' &&
               !ordered.parts.some((part) => part.id === update.messageId)
             ) {
+              if (update.type === 'REASONING_MESSAGE_START')
+                reasoningStarts.set(update.messageId, performance.now())
               ordered = {
                 ...ordered,
                 parts: [
@@ -167,6 +171,12 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
             if (ordered) {
               const ended = update.type.endsWith('_END')
               const kind = update.type.startsWith('REASONING_') ? 'reasoning' : 'text'
+              const start = reasoningStarts.get(update.messageId)
+              const durationMs =
+                ended && kind === 'reasoning' && start !== undefined
+                  ? performance.now() - start
+                  : undefined
+              if (ended) reasoningStarts.delete(update.messageId)
               if (!ended && typeof update.delta !== 'string') return
               ordered = {
                 ...ordered,
@@ -174,7 +184,7 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
                   part.id !== update.messageId || part.kind !== kind
                     ? part
                     : ended
-                      ? { ...part, status: 'completed' }
+                      ? { ...part, status: 'completed', durationMs }
                       : { ...part, text: part.text + update.delta }
                 ),
               }

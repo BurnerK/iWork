@@ -37,6 +37,7 @@ export const replyPartsSnapshot = z.object({
       status: z.enum(['streaming', 'completed', 'interrupted']),
       text,
       truncated: flag,
+      durationMs: number.nonnegative().optional(),
     })
   ),
 })
