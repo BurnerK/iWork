@@ -268,9 +268,9 @@ public class TaskService implements ApplicationRunner {
         if (live != null) live.finish();
     }
 
-    private TaskRunner.TextDelta recordText(LiveReply live) {
-        return (id, block, delta) -> {
-            live.append(id, block, delta);
+    private TaskRunner.ReplyDelta recordReply(LiveReply live) {
+        return (id, block, kind, delta) -> {
+            live.append(id, block, kind, delta);
             saveCheckpoint(live, false);
         };
     }
@@ -929,7 +929,7 @@ public class TaskService implements ApplicationRunner {
                         task.outputMode(),
                         instructions,
                         replyBuffer.prefix,
-                        recordText(replyBuffer),
+                        recordReply(replyBuffer),
                         progress -> recordTool(task.id(), replyBuffer, progress));
         launch(input);
     }
@@ -1057,7 +1057,7 @@ public class TaskService implements ApplicationRunner {
                         (String) stored.get("project_instructions"),
                         (String) stored.get("agent_instructions")),
                 replyBuffer.prefix,
-                recordText(replyBuffer),
+                recordReply(replyBuffer),
                 progress -> recordTool(task.id(), replyBuffer, progress));
     }
 
@@ -1320,7 +1320,7 @@ public class TaskService implements ApplicationRunner {
                                                         (String) stored.get("project_instructions"),
                                                         (String) stored.get("agent_instructions")),
                                                 partial,
-                                                recordText(buffer),
+                                                recordReply(buffer),
                                                 progress -> recordTool(id, buffer, progress));
                                 return get(live, id);
                             });

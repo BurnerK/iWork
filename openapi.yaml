@@ -1262,10 +1262,10 @@ paths:
                       nullable: true
                     outputMode:
                       type: string
+                      default: TEXT
                       enum:
                       - TEXT
                       - DOCUMENT
-                      default: TEXT
                   additionalProperties: false
                 messages:
                   maxItems: 1

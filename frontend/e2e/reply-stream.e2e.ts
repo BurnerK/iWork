@@ -549,6 +549,22 @@ test('refreshes and reconnects from two tabs to the same running task', async ({
           text: first,
           truncated: false,
         },
+        ...[
+          {
+            id: 'read-source',
+            name: 'read_task_material',
+            materialLabel: '工作记录.txt',
+            status: continued ? 'COMPLETED' : 'RUNNING',
+          },
+          ...(continued ? [{ id: 'prepare', name: 'prepare_document', status: 'COMPLETED' }] : []),
+        ].map((tool) => ({
+          id: tool.id,
+          kind: 'tool',
+          tool,
+          text: '',
+          status: tool.status === 'RUNNING' ? 'streaming' : 'completed',
+          truncated: false,
+        })),
         ...(continued
           ? [
               {
@@ -563,25 +579,6 @@ test('refreshes and reconnects from two tabs to the same running task', async ({
       ]
       const events = [
         { type: 'RUN_STARTED' },
-        ...['RUNNING', ...(continued ? ['COMPLETED'] : [])].map((status) => ({
-          type: 'CUSTOM',
-          name: 'iwork.tool',
-          value: {
-            id: 'read-source',
-            name: 'read_task_material',
-            materialLabel: '工作记录.txt',
-            status,
-          },
-        })),
-        ...(continued
-          ? [
-              {
-                type: 'CUSTOM',
-                name: 'iwork.tool',
-                value: { id: 'prepare', name: 'prepare_document', status: 'COMPLETED' },
-              },
-            ]
-          : []),
         {
           type: 'CUSTOM',
           name: 'iwork.parts_snapshot',

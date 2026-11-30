@@ -143,14 +143,14 @@ class TaskLifecycleTest {
                     queuedExecutions.add(input.message());
                 if (input.message().equals("hold")) Thread.sleep(30000);
                 if (input.message().equals("restart checkpoint")) {
-                    input.replyDelta().accept("reply", "a", "保留");
-                    input.replyDelta().accept("reply", "a", "尾部");
+                    input.replyDelta().accept("reply", "a", "text", "保留");
+                    input.replyDelta().accept("reply", "a", "text", "尾部");
                     checkpointReady.release();
                     if (!resumeAfterRestart.tryAcquire(10, TimeUnit.SECONDS))
                         throw new IllegalStateException();
                     lateWriter.countDown();
                     for (String block : List.of("b", "c", "d"))
-                        input.replyDelta().accept("reply", block, "迟到");
+                        input.replyDelta().accept("reply", block, "text", "迟到");
                     return "迟到";
                 }
                 if (agUiReply) {
