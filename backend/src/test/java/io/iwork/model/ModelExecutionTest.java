@@ -844,10 +844,22 @@ class ModelExecutionTest {
         assertThat(admin.request("GET", "/api/tasks/" + display + "/ag-ui", null, false).body())
                 .contains("第一步核对", "reasoning", "模型完成")
                 .doesNotContain("private-signature", "private-alias", "private-detail");
-        assertThat(
-                        admin.request("GET", "/api/conversations/" + cid + "/messages", null, false)
-                                .body())
-                .doesNotContain("第一步核对", "private-signature", "private-alias", "private-detail");
+        var history = admin.request("GET", "/api/conversations/" + cid + "/messages", null, false);
+        assertThat(history.body())
+                .doesNotContain("private-signature", "private-alias", "private-detail");
+        var answer =
+                json.readTree(history.body())
+                        .path("items")
+                        .valueStream()
+                        .filter(
+                                message ->
+                                        display.equals(message.path("taskId").asString())
+                                                && "assistant"
+                                                        .equals(message.path("role").asString()))
+                        .findFirst()
+                        .orElseThrow();
+        assertThat(answer.path("content").asString()).isEqualTo("模型完成");
+        assertThat(answer.path("partsSnapshot").toString()).contains("第一步核对");
         for (String prompt : List.of("usage-fixture", "plain-fixture")) {
             var plain = submit(admin, cid, modelId, prompt);
             awaitStatus(admin, plain, "COMPLETED");
