@@ -40,6 +40,7 @@ type Message = {
   taskId: string
   role: string
   content: string
+  partsSnapshot?: ReplyPartsSnapshot | null
   publishedVersion?: PublishedVersion | null
 }
 type Page<T> = { items: T[]; hasMore: boolean }
@@ -235,6 +236,7 @@ const turns = computed(() => {
     const group = groups.get(message.taskId) ?? {}
     if (message.role === 'user') group.prompt = message
     else {
+      group.parts = message.partsSnapshot?.parts
       group.reply = message
       group.publishedVersion = message.publishedVersion
     }
