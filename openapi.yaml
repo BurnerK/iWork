@@ -3135,6 +3135,8 @@ components:
         id:
           type: integer
           format: int64
+        partsSnapshot:
+          $ref: "#/components/schemas/io.iwork.conversation.ReplyParts"
         publishedVersion:
           $ref: "#/components/schemas/io.iwork.artifacts.DocumentService.PublishedVersion"
         role:

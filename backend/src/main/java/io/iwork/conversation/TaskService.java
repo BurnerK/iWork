@@ -233,6 +233,10 @@ public class TaskService implements ApplicationRunner {
                 > 0) live.tool(progress);
     }
 
+    private ReplyParts readParts(String stored) {
+        return stored == null ? null : json.readValue(stored, ReplyParts.class);
+    }
+
     private List<ToolProgress> toolProgress(String stored) {
         if (stored == null) return List.of();
         return json.readValue(stored, new tools.jackson.core.type.TypeReference<>() {});
@@ -300,7 +304,8 @@ public class TaskService implements ApplicationRunner {
             String role,
             String content,
             Instant createdAt,
-            PublishedVersion publishedVersion) {}
+            PublishedVersion publishedVersion,
+            ReplyParts partsSnapshot) {}
 
     private record StoredMessage(Message message, String replyTaskId) {}
 
@@ -357,10 +362,7 @@ public class TaskService implements ApplicationRunner {
                                                 r.getString("published_title"),
                                                 r.getInt("published_number")),
                                 toolProgress(r.getString("tool_progress")),
-                                r.getString("parts_snapshot") == null
-                                        ? null
-                                        : json.readValue(
-                                                r.getString("parts_snapshot"), ReplyParts.class)),
+                                readParts(r.getString("parts_snapshot"))),
                 args);
     }
 
@@ -587,7 +589,8 @@ public class TaskService implements ApplicationRunner {
         var rows =
                 db.query(
                         """
-                        SELECT m.*, COALESCE(t.reply_task_id,t.id) AS reply_task_id
+                        SELECT m.*, COALESCE(t.reply_task_id,t.id) AS reply_task_id,
+                               CASE WHEN m.role='assistant' AND t.continued_from_id IS NULL THEN t.parts_snapshot END AS parts_snapshot
                         FROM messages m JOIN tasks t ON t.id=m.task_id
                         WHERE m.conversation_id=? AND m.id>? AND (
                             m.role='user' OR NOT EXISTS (
@@ -604,7 +607,8 @@ public class TaskService implements ApplicationRunner {
                                                 r.getString("role"),
                                                 r.getString("content"),
                                                 r.getTimestamp("created_at").toInstant(),
-                                                null),
+                                                null,
+                                                readParts(r.getString("parts_snapshot"))),
                                         r.getString("reply_task_id")),
                         conversationId,
                         after);
@@ -630,7 +634,8 @@ public class TaskService implements ApplicationRunner {
                                             message.createdAt(),
                                             message.role().equals("assistant")
                                                     ? versions.get(message.taskId())
-                                                    : null);
+                                                    : null,
+                                            message.partsSnapshot());
                                 })
                         .toList(),
                 rows.size() > 100);

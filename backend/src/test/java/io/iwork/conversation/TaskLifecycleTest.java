@@ -558,6 +558,17 @@ class TaskLifecycleTest {
                 assertThat(parts).hasSize(2);
                 assertThat(parts.get(0).path("text").asString()).isEqualTo("第一段。");
                 assertThat(parts.get(1).path("text").asString()).isEqualTo("第二段。");
+                var messages =
+                        json.readTree(
+                                        admin.request(
+                                                        "GET",
+                                                        "/api/conversations/" + cid + "/messages",
+                                                        null,
+                                                        false)
+                                                .body())
+                                .path("items");
+                assertThat(messages.get(1).path("content").asString()).isEqualTo("第二段。");
+                assertThat(messages.get(1).path("partsSnapshot").path("parts")).isEqualTo(parts);
                 assertThat(admin.request("POST", path, first, true).body())
                         .contains(taskId, "RUN_FINISHED");
                 assertThat(
