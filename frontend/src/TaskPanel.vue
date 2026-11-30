@@ -458,7 +458,7 @@ async function submit() {
     busy.value = false
   }
 }
-async function actOnReply(task: Task, action: 'cancel' | 'pause' | 'continue') {
+async function actOnReply(task: Task, action: 'pause' | 'continue') {
   if (busy.value || (action === 'continue' && task.executionState === 'STOP_REQUESTED')) return
   busy.value = true
   error.value = ''
@@ -466,8 +466,7 @@ async function actOnReply(task: Task, action: 'cancel' | 'pause' | 'continue') {
   try {
     const updated = await request<Task>(
       `/api/tasks/${encodeURIComponent(task.id)}/${action}`,
-      'POST',
-      action === 'cancel' ? { pauseQueue: true } : undefined
+      'POST'
     )
     if (disposed) return
     executionRevision++
@@ -721,15 +720,6 @@ onUnmounted(() => {
                 errorMessage(new ApiError(400, turn.task.errorCode))
               }}</small>
             </div>
-            <button
-              v-if="turn.task.status === 'RUNNING'"
-              type="button"
-              class="secondary"
-              :disabled="busy"
-              @click="actOnReply(turn.task, 'cancel')"
-            >
-              取消任务
-            </button>
             <details class="task-details">
               <summary>任务详情</summary>
               <small>任务 {{ turn.task.id }}</small>

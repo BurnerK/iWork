@@ -355,7 +355,6 @@ for (const action of ['answer', 'queue', 'both'] as const) {
     let queuePaused = true
     let pauseVersion = 4
     let mailStarted = false
-    let mailCancelled = false
     const tasks = '/api/conversations/first/tasks'
     const finishReport = () => {
       report = { ...report, status: 'COMPLETED', executionState: 'STOPPED' }
@@ -382,8 +381,8 @@ for (const action of ['answer', 'queue', 'both'] as const) {
                 {
                   id: 'mail',
                   requestId: 'mail',
-                  status: mailCancelled ? 'CANCELLED' : 'RUNNING',
-                  executionState: mailCancelled ? 'STOPPED' : 'RUNNING',
+                  status: 'RUNNING',
+                  executionState: 'RUNNING',
                 },
                 report,
               ]
@@ -424,13 +423,6 @@ for (const action of ['answer', 'queue', 'both'] as const) {
         }
         await route.fulfill({ status: 204 })
         return
-      }
-      if (pathname === '/api/tasks/mail/cancel') {
-        expect(route.request().method()).toBe('POST')
-        expect(route.request().postDataJSON()).toEqual({ pauseQueue: true })
-        mailCancelled = true
-        queuePaused = true
-        data = { id: 'mail', requestId: 'mail', status: 'CANCELLED', executionState: 'STOPPED' }
       }
       if (pathname.endsWith('/ag-ui')) {
         await route.fulfill({ contentType: 'text/event-stream', body: '' })
@@ -489,10 +481,7 @@ for (const action of ['answer', 'queue', 'both'] as const) {
       await expect(page.getByText('周报已写一半。')).toBeVisible()
     }
     await expect(mailPrompt).toBeVisible()
-    if (action === 'both') {
-      await page.getByRole('button', { name: '取消任务', exact: true }).click()
-      await expect(page.getByText('已取消', { exact: true })).toBeVisible()
-    }
+    await expect(page.getByRole('button', { name: '取消任务', exact: true })).toHaveCount(0)
   })
 }
 
@@ -725,9 +714,9 @@ test('continues a paused reply once and keeps both attempts readable after cance
   let writes = 0
   await page.route('**/api/**', async (route) => {
     const { pathname, searchParams } = new URL(route.request().url())
-    if (pathname.endsWith('/continue') || pathname.endsWith('/cancel')) {
+    if (pathname.endsWith('/continue')) {
       expect(route.request().method()).toBe('POST')
-      state = pathname.endsWith('/continue') ? 'RUNNING' : 'CANCELLED'
+      state = 'RUNNING'
       writes++
     }
     const task = {
@@ -777,7 +766,7 @@ test('continues a paused reply once and keeps both attempts readable after cance
         ].filter((item) => item.id > Number(searchParams.get('after'))),
         hasMore: false,
       }
-    if (pathname.endsWith('/continue') || pathname.endsWith('/cancel')) data = task
+    if (pathname.endsWith('/continue')) data = task
     if (pathname.endsWith('/ag-ui'))
       return route.fulfill({ contentType: 'text/event-stream', body: '' })
     await route.fulfill({ json: { success: true, data, error: null } })
@@ -790,12 +779,13 @@ test('continues a paused reply once and keeps both attempts readable after cance
   await expect(page.getByText(suffix.text, { exact: true })).toBeVisible()
   await expect(page.getByText(prefix.text, { exact: true })).toHaveCount(1)
   await expect(page.getByText('工作记录 · 读取已中止')).toBeVisible()
+  state = 'CANCELLED'
   finishRefresh()
-  await page.getByRole('button', { name: '取消任务', exact: true }).click()
+  await page.reload()
   await expect(page.getByText('已取消', { exact: true })).toBeVisible()
   historical = true
   await page.reload()
   await expect(page.getByText(prefix.text, { exact: true })).toHaveCount(1)
   await expect(page.getByText(suffix.text, { exact: true })).toHaveCount(1)
-  expect(writes).toBe(2)
+  expect(writes).toBe(1)
 })
