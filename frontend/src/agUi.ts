@@ -117,6 +117,21 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
             if (update.name !== 'iwork.tool') return
             const progress = toolProgress.safeParse(update.value)
             if (!progress.success) return
+            if (ordered) {
+              const tool = progress.data
+              const index = ordered.parts.findIndex((part) => part.id === tool.id)
+              const parts = [...ordered.parts]
+              parts[index < 0 ? parts.length : index] = {
+                id: tool.id,
+                kind: 'tool',
+                tool,
+                text: '',
+                status: tool.status === 'RUNNING' ? 'streaming' : 'completed',
+                truncated: false,
+              }
+              liveParts.value = ordered = { ...ordered, parts }
+              return
+            }
             events.push(progress.data)
             if (liveTools.value?.taskId !== taskId || events.length > liveTools.value.events.length)
               liveTools.value = { taskId, events: [...events] }

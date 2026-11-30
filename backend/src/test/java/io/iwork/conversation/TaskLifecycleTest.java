@@ -137,6 +137,11 @@ class TaskLifecycleTest {
                     input.replyDelta().accept("first", "text", "第一段。");
                     if (!releaseQueueGate.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS))
                         throw new IllegalStateException("Reply gate timed out");
+                    if (!detachedDocument)
+                        input.observeTool(
+                                "read_task_material",
+                                "合同.txt",
+                                () -> Map.of("text", "仅模型可读的原文", "hasMore", false));
                     input.replyDelta()
                             .accept(detachedDocument ? "first" : "second", "text", "第二段。");
                     if (detachedDocument) {
@@ -555,9 +560,17 @@ class TaskLifecycleTest {
                         json.readTree(
                                 admin.request("GET", "/api/tasks/" + taskId, null, false).body());
                 var parts = restoredTask.path("partsSnapshot").path("parts");
-                assertThat(parts).hasSize(2);
+                assertThat(parts).hasSize(3);
                 assertThat(parts.get(0).path("text").asString()).isEqualTo("第一段。");
-                assertThat(parts.get(1).path("text").asString()).isEqualTo("第二段。");
+                var card = parts.get(1);
+                assertThat(card.path("kind").asString()).isEqualTo("tool");
+                assertThat(card.path("tool").path("materialLabel").asString()).isEqualTo("合同.txt");
+                assertThat(card.path("tool").path("status").asString()).isEqualTo("COMPLETED");
+                assertThat(card.path("id").asString())
+                        .isEqualTo(card.path("tool").path("id").asString());
+                assertThat(card.path("tool").path("summary").asString()).isEqualTo("已读至末尾");
+                assertThat(card.toString()).doesNotContain("仅模型可读的原文");
+                assertThat(parts.get(2).path("text").asString()).isEqualTo("第二段。");
                 assertThat(admin.request("POST", path, first, true).body())
                         .contains(taskId, "RUN_FINISHED");
                 assertThat(

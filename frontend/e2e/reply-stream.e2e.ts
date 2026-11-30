@@ -25,6 +25,13 @@ for (const width of [390, 1280]) {
     let completed = false
     const paragraphs = Array.from({ length: 36 }, (_, i) => `段落 ${i + 1}`).join('\n\n')
     const intro = '我先核对资料。'
+    const tools = ['COMPLETED', 'FAILED'].map((status, index) => ({
+      id: 'read-' + index,
+      name: 'read_task_material',
+      materialLabel: '记录.txt',
+      summary: index === 0 ? '已读至末尾' : null,
+      status,
+    }))
     const final = `## 本次回复\n\n${paragraphs}\n\n已保存正文`
     await page.route('**/api/**', async (route) => {
       const { pathname, searchParams } = new URL(route.request().url())
@@ -58,6 +65,14 @@ for (const width of [390, 1280]) {
                         text: intro,
                         truncated: false,
                       },
+                      ...tools.map((tool) => ({
+                        id: tool.id,
+                        kind: 'tool',
+                        tool,
+                        text: '',
+                        status: 'completed',
+                        truncated: false,
+                      })),
                       {
                         id: 'two',
                         kind: 'text',
@@ -91,23 +106,30 @@ for (const width of [390, 1280]) {
     await expect(page.getByRole('heading', { name: '先前回复' })).toBeVisible()
     await expect(page.getByRole('status').filter({ hasText: '运行中' })).toBeVisible()
     await expect(page.getByRole('button', { name: '查看用量' })).toBeHidden()
-    await page.evaluate((intro) => {
-      for (const data of [
-        {
-          type: 'CUSTOM',
-          name: 'iwork.parts_snapshot',
-          value: {
-            taskId: 'running',
-            revision: 1,
-            parts: [
-              { id: 'one', kind: 'text', status: 'completed', text: intro, truncated: false },
-            ],
+    await page.evaluate(
+      ({ intro, tools }) => {
+        for (const data of [
+          {
+            type: 'CUSTOM',
+            name: 'iwork.parts_snapshot',
+            value: {
+              taskId: 'running',
+              revision: 1,
+              parts: [
+                { id: 'one', kind: 'text', status: 'completed', text: intro, truncated: false },
+              ],
+            },
           },
-        },
-        { type: 'TEXT_MESSAGE_START', messageId: 'two' },
-      ])
-        window.dispatchEvent(new CustomEvent('reply', { detail: JSON.stringify(data) }))
-    }, intro)
+          ...tools.flatMap((tool) => [
+            { type: 'CUSTOM', name: 'iwork.tool', value: { ...tool, status: 'RUNNING' } },
+            { type: 'CUSTOM', name: 'iwork.tool', value: tool },
+          ]),
+          { type: 'TEXT_MESSAGE_START', messageId: 'two' },
+        ])
+          window.dispatchEvent(new CustomEvent('reply', { detail: JSON.stringify(data) }))
+      },
+      { intro, tools }
+    )
     await expect(page.getByText(intro, { exact: true })).toBeVisible()
     const sendDelta = (delta: string) =>
       page.evaluate((delta) => {
@@ -121,6 +143,9 @@ for (const width of [390, 1280]) {
     const distance = () => thread.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
     await sendDelta(`## 本次回复\n\n${paragraphs}`)
     await expect(page.getByText('段落 36', { exact: true })).toBeVisible()
+    const ordered = page.getByLabel('助手', { exact: true }).filter({ hasText: intro })
+    const blockText = [intro, '记录.txt · 读取完成 · 已读至末尾', '记录.txt · 读取失败', /本次回复/]
+    await expect(ordered.locator('.markdown-content, .tool-card')).toHaveText(blockText)
     await expect.poll(distance).toBeLessThanOrEqual(1)
 
     await thread.evaluate((el) => {
@@ -150,7 +175,7 @@ for (const width of [390, 1280]) {
     await page.reload()
     const turn = page.locator('.task-turn').filter({ hasText: intro })
     await expect(turn.locator('p').first()).toContainText('请分析这件事')
-    await expect(turn.locator('.markdown-content')).toHaveText([intro, /本次回复/])
+    await expect(ordered.locator('.markdown-content, .tool-card')).toHaveText(blockText)
     await expect(page.getByRole('heading', { name: '先前回复' })).toBeAttached()
   })
 }
