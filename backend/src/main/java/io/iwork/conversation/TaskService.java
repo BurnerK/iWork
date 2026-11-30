@@ -61,6 +61,9 @@ public class TaskService implements ApplicationRunner {
         private final Map<Source, Integer> positions = new HashMap<>();
         private int total;
         private long revision;
+        private long checkpointTime;
+        private long checkpointRevision;
+        private int checkpointParts;
         // 每次推送都带完整正文，晚订阅或错过中间更新的客户端也能恢复当前回复。
         private final Sinks.Many<ReplyParts> updates = Sinks.many().replay().latest();
         private final String prefix;
@@ -186,6 +189,23 @@ public class TaskService implements ApplicationRunner {
             updates.tryEmitNext(new ReplyParts(taskId, revision, List.copyOf(parts)));
         }
 
+        synchronized ReplyParts checkpoint(boolean boundary) {
+            long now = System.nanoTime();
+            if (finished
+                    || revision == checkpointRevision
+                    || (!boundary
+                            && checkpointParts == parts.size()
+                            && now - checkpointTime < TimeUnit.MILLISECONDS.toNanos(500)))
+                return null;
+            checkpointTime = now;
+            checkpointParts = parts.size();
+            return new ReplyParts(taskId, revision, List.copyOf(parts));
+        }
+
+        synchronized void checkpointSaved(long saved) {
+            checkpointRevision = Math.max(checkpointRevision, saved);
+        }
+
         synchronized void unseal() {
             finished = false;
         }
@@ -248,12 +268,29 @@ public class TaskService implements ApplicationRunner {
         if (live != null) live.finish();
     }
 
+    private TaskRunner.TextDelta recordText(LiveReply live) {
+        return (id, block, delta) -> {
+            live.append(id, block, delta);
+            saveCheckpoint(live, false);
+        };
+    }
+
+    private void saveCheckpoint(LiveReply live, boolean boundary) {
+        var snapshot = live.checkpoint(boundary);
+        if (snapshot == null) return;
+        saveParts(snapshot, true);
+        live.checkpointSaved(snapshot.revision());
+    }
+
     private void recordTool(String taskId, LiveReply live, ToolProgress progress) {
         if (db.update(
                         "UPDATE tasks SET tool_progress=JSON_ARRAY_APPEND(COALESCE(tool_progress, JSON_ARRAY()), '$', CAST(? AS JSON)) WHERE id=? AND status='RUNNING'",
                         json.writeValueAsString(progress),
                         taskId)
-                > 0) live.tool(progress);
+                > 0) {
+            live.tool(progress);
+            saveCheckpoint(live, true);
+        }
     }
 
     private ReplyParts readParts(String stored) {
@@ -391,21 +428,7 @@ public class TaskService implements ApplicationRunner {
 
     @Override
     public void run(@NonNull ApplicationArguments args) {
-        // 重启会丢失尚未落库的回复。先暂停受影响的队列，避免下一条消息接着不完整的对话运行。
-        tx.executeWithoutResult(
-                status -> {
-                    db.update(
-                            """
-                    UPDATE conversations c SET queue_paused=TRUE,queue_pause_version=queue_pause_version+1
-                    WHERE NOT c.queue_paused
-                      AND EXISTS (SELECT 1 FROM tasks t WHERE t.conversation_id=c.id AND t.status='RUNNING')
-                      AND EXISTS (SELECT 1 FROM tasks t WHERE t.conversation_id=c.id AND t.status='QUEUED')
-                    """);
-                    db.update(
-                            "UPDATE tasks SET status='INTERRUPTED',execution_state='UNKNOWN',error_code='process_restarted',updated_at=CURRENT_TIMESTAMP(6) WHERE status='RUNNING'");
-                });
-        db.update(
-                "UPDATE tasks SET execution_state='UNKNOWN' WHERE execution_state IN ('RUNNING','STOP_REQUESTED')");
+        recoverInterruptedTasks();
         var resumableAttempts =
                 db.queryForList(
                         """
@@ -422,6 +445,48 @@ public class TaskService implements ApplicationRunner {
                         String.class);
         documents.cleanupAbandoned(Set.copyOf(resumableAttempts));
         dispatcher.scheduleWithFixedDelay(this::dispatch, 0, 250, TimeUnit.MILLISECONDS);
+    }
+
+    void recoverInterruptedTasks() {
+        // 重启会丢失尚未落库的回复。先暂停受影响的队列，避免下一条消息接着不完整的对话运行。
+        tx.executeWithoutResult(
+                status -> {
+                    db.update(
+                            """
+                    UPDATE conversations c SET queue_paused=TRUE,queue_pause_version=queue_pause_version+1
+                    WHERE NOT c.queue_paused
+                      AND EXISTS (SELECT 1 FROM tasks t WHERE t.conversation_id=c.id AND t.status='RUNNING')
+                      AND EXISTS (SELECT 1 FROM tasks t WHERE t.conversation_id=c.id AND t.status='QUEUED')
+                    """);
+                    var interrupted =
+                            query("status='RUNNING' AND parts_snapshot IS NOT NULL FOR UPDATE");
+                    for (var task : interrupted) {
+                        var snapshot = task.partsSnapshot();
+                        var parts =
+                                snapshot.parts().stream()
+                                        .map(
+                                                part ->
+                                                        part.status().equals("streaming")
+                                                                ? part.withStatus("interrupted")
+                                                                : part)
+                                        .toList();
+                        saveParts(
+                                new ReplyParts(snapshot.taskId(), snapshot.revision() + 1, parts),
+                                false);
+                        String text =
+                                parts.stream()
+                                        .filter(part -> part.kind().equals("text"))
+                                        .map(ReplyParts.Part::text)
+                                        .collect(java.util.stream.Collectors.joining());
+                        String prefix =
+                                task.replyTaskId().equals(task.id()) ? "" : savedReply(task);
+                        saveReply(task.id(), task.conversationId(), prefix + text);
+                    }
+                    db.update(
+                            "UPDATE tasks SET status='INTERRUPTED',execution_state='UNKNOWN',error_code='process_restarted',updated_at=CURRENT_TIMESTAMP(6) WHERE status='RUNNING'");
+                });
+        db.update(
+                "UPDATE tasks SET execution_state='UNKNOWN' WHERE execution_state IN ('RUNNING','STOP_REQUESTED')");
     }
 
     public Task get(Caller caller, String id) {
@@ -864,7 +929,7 @@ public class TaskService implements ApplicationRunner {
                         task.outputMode(),
                         instructions,
                         replyBuffer.prefix,
-                        replyBuffer::append,
+                        recordText(replyBuffer),
                         progress -> recordTool(task.id(), replyBuffer, progress));
         launch(input);
     }
@@ -876,9 +941,10 @@ public class TaskService implements ApplicationRunner {
     }
 
     private void dispatch() {
-        if (stopping || capacity.availablePermits() == 0 || runners.getIfAvailable() == null)
-            return;
+        if (stopping) return;
         try {
+            for (var live : liveReplies.values()) saveCheckpoint(live, false);
+            if (capacity.availablePermits() == 0 || runners.getIfAvailable() == null) return;
             var heads =
                     db.query(
                             """
@@ -991,7 +1057,7 @@ public class TaskService implements ApplicationRunner {
                         (String) stored.get("project_instructions"),
                         (String) stored.get("agent_instructions")),
                 replyBuffer.prefix,
-                replyBuffer::append,
+                recordText(replyBuffer),
                 progress -> recordTool(task.id(), replyBuffer, progress));
     }
 
@@ -1050,13 +1116,14 @@ public class TaskService implements ApplicationRunner {
                                 if (status == STATUS_ROLLED_BACK) live.unseal();
                             }
                         });
-        saveParts(live.terminal(null));
+        saveParts(live.terminal(null), false);
         if (!snapshot.equals(live.prefix)) saveReply(taskId, conversationId, snapshot);
     }
 
-    private void saveParts(ReplyParts snapshot) {
+    private void saveParts(ReplyParts snapshot, boolean runningOnly) {
         db.update(
-                "UPDATE tasks SET parts_snapshot=?,parts_revision=? WHERE id=? AND parts_revision<?",
+                "UPDATE tasks SET parts_snapshot=?,parts_revision=? WHERE id=? AND parts_revision<?"
+                        + (runningOnly ? " AND status='RUNNING'" : ""),
                 json.writeValueAsString(snapshot),
                 snapshot.revision(),
                 snapshot.taskId(),
@@ -1086,7 +1153,7 @@ public class TaskService implements ApplicationRunner {
                     if (!current.status().equals("RUNNING")) return;
                     if (draft != null) documents.publish(input, draft);
                     var live = liveReplies.get(input.taskId());
-                    if (live != null) saveParts(live.terminal(reply));
+                    if (live != null) saveParts(live.terminal(reply), false);
                     saveReply(input.taskId(), input.conversationId(), input.partialReply() + reply);
                     db.update(
                             "UPDATE tasks SET status='COMPLETED',updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",
@@ -1253,7 +1320,7 @@ public class TaskService implements ApplicationRunner {
                                                         (String) stored.get("project_instructions"),
                                                         (String) stored.get("agent_instructions")),
                                                 partial,
-                                                buffer::append,
+                                                recordText(buffer),
                                                 progress -> recordTool(id, buffer, progress));
                                 return get(live, id);
                             });

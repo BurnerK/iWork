@@ -501,9 +501,9 @@ test('refreshes and reconnects from two tabs to the same running task', async ({
 }) => {
   const taskId = 'report'
   const first = '第一段。'
-  const restored = first + '第二段。'
+  const restored = '第二段。'
   const last = '第三段。'
-  const final = restored + last
+  const final = first + restored + last
   const version = { versionId: 'report-v1', title: '周报', versionNumber: 1 }
   let continued = false
   let completed = false
@@ -541,7 +541,26 @@ test('refreshes and reconnects from two tabs to the same running task', async ({
         hasMore: false,
       }
     if (pathname === '/api/tasks/report/ag-ui') {
-      const snapshot = completed ? final : continued ? restored : first
+      const parts = [
+        {
+          id: 'one',
+          kind: 'text',
+          status: continued ? 'completed' : 'streaming',
+          text: first,
+          truncated: false,
+        },
+        ...(continued
+          ? [
+              {
+                id: 'two',
+                kind: 'text',
+                status: completed ? 'completed' : 'streaming',
+                text: completed ? restored + last : restored,
+                truncated: false,
+              },
+            ]
+          : []),
+      ]
       const events = [
         { type: 'RUN_STARTED' },
         ...['RUNNING', ...(continued ? ['COMPLETED'] : [])].map((status) => ({
@@ -564,10 +583,13 @@ test('refreshes and reconnects from two tabs to the same running task', async ({
             ]
           : []),
         {
-          type: 'MESSAGES_SNAPSHOT',
-          messages: [{ id: 'report-reply', role: 'assistant', content: snapshot }],
+          type: 'CUSTOM',
+          name: 'iwork.parts_snapshot',
+          value: { taskId, revision: completed ? 4 : continued ? 2 : 1, parts },
         },
-        ...(continued && !completed ? [{ type: 'TEXT_MESSAGE_CONTENT', delta: last }] : []),
+        ...(continued && !completed
+          ? [{ type: 'TEXT_MESSAGE_CONTENT', messageId: 'two', delta: last }]
+          : []),
         ...(completed ? [{ type: 'RUN_FINISHED' }] : []),
       ]
       await route.fulfill({
@@ -592,7 +614,8 @@ test('refreshes and reconnects from two tabs to the same running task', async ({
   await expect(other.getByText(first, { exact: true })).toBeVisible()
   continued = true
   for (const tab of [page, other]) {
-    await expect(tab.getByText(final, { exact: true })).toBeVisible()
+    await expect(tab.getByText(first, { exact: true })).toHaveCount(1)
+    await expect(tab.getByText(restored + last, { exact: true })).toBeVisible()
     await expect(tab.getByText('工作记录.txt · 读取完成')).toHaveCount(1)
     await expect(tab.getByText('文档正文已准备', { exact: true })).toBeVisible()
     await expect(tab.getByRole('button', { name: '周报 · 版本 1' })).toHaveCount(0)
