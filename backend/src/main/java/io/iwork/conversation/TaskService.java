@@ -53,9 +53,16 @@ public class TaskService implements ApplicationRunner {
     private final ConcurrentMap<String, LiveReply> liveReplies = new ConcurrentHashMap<>();
     private volatile boolean stopping;
 
-    record LiveUpdate(String reply, List<ToolProgress> tools) {}
+    record LiveUpdate(ReplyParts partsSnapshot, List<ToolProgress> tools) {}
 
     private static final class LiveReply {
+        private record Source(String replyId, String blockId) {}
+
+        private final String taskId;
+        private final List<ReplyParts.Part> parts = new ArrayList<>();
+        private final Map<Source, Integer> positions = new HashMap<>();
+        private int total;
+        private long revision;
         // 每次推送都带完整正文，晚订阅或错过中间更新的客户端也能恢复当前回复。
         private final Sinks.Many<LiveUpdate> updates = Sinks.many().replay().latest();
         private final String prefix;
@@ -64,7 +71,8 @@ public class TaskService implements ApplicationRunner {
         private String replyId;
         private boolean finished;
 
-        LiveReply(String prefix) {
+        LiveReply(String taskId, String prefix) {
+            this.taskId = taskId;
             this.prefix = prefix;
             emit();
         }
@@ -78,7 +86,7 @@ public class TaskService implements ApplicationRunner {
             return snapshot();
         }
 
-        synchronized void append(String id, String delta) {
+        synchronized void append(String id, String blockId, String delta) {
             if (finished || delta.isEmpty()) return;
             if (!Objects.equals(id, replyId)) {
                 replyId = id;
@@ -86,8 +94,48 @@ public class TaskService implements ApplicationRunner {
             }
             int length =
                     Math.min(delta.length(), MAX_REPLY_LENGTH - prefix.length() - content.length());
-            if (length == 0) return;
             content.append(delta, 0, length);
+            var key = new Source(id, blockId);
+            Integer position = positions.get(key);
+            if (position == null) {
+                if (parts.size() >= 256) {
+                    var last = parts.getLast();
+                    if (!last.truncated()) {
+                        parts.set(
+                                parts.size() - 1,
+                                new ReplyParts.Part(
+                                        last.id(), last.kind(), last.status(), last.text(), true));
+                        revision++;
+                        emit();
+                    }
+                    return;
+                }
+                closeLast("completed");
+                position = parts.size();
+                positions.put(key, position);
+                parts.add(
+                        new ReplyParts.Part(
+                                taskId + "-" + position, "text", "streaming", "", false));
+            }
+            var part = parts.get(position);
+            int keep =
+                    Math.min(
+                            delta.length(),
+                            Math.min(64000 - part.text().length(), MAX_REPLY_LENGTH - total));
+            if (keep > 0
+                    && keep < delta.length()
+                    && Character.isHighSurrogate(delta.charAt(keep - 1))) keep--;
+            if (part.truncated()) return;
+            total += keep;
+            parts.set(
+                    position,
+                    new ReplyParts.Part(
+                            part.id(),
+                            part.kind(),
+                            part.status(),
+                            part.text() + delta.substring(0, keep),
+                            keep < delta.length()));
+            revision++;
             emit();
         }
 
@@ -99,8 +147,20 @@ public class TaskService implements ApplicationRunner {
             emit();
         }
 
+        private void closeLast(String status) {
+            if (!parts.isEmpty() && parts.getLast().status().equals("streaming"))
+                parts.set(parts.size() - 1, parts.getLast().withStatus(status));
+        }
+
+        synchronized ReplyParts terminal(String result) {
+            if (result != null && parts.isEmpty()) append("final", "text", result);
+            closeLast(result == null ? "interrupted" : "completed");
+            return new ReplyParts(taskId, ++revision, List.copyOf(parts));
+        }
+
         private void emit() {
-            updates.tryEmitNext(new LiveUpdate(snapshot(), tools));
+            updates.tryEmitNext(
+                    new LiveUpdate(new ReplyParts(taskId, revision, List.copyOf(parts)), tools));
         }
 
         synchronized void unseal() {
@@ -231,7 +291,8 @@ public class TaskService implements ApplicationRunner {
             String projectId,
             String projectName,
             PublishedVersion publishedVersion,
-            List<ToolProgress> toolProgress) {}
+            List<ToolProgress> toolProgress,
+            ReplyParts partsSnapshot) {}
 
     public record Message(
             long id,
@@ -295,7 +356,11 @@ public class TaskService implements ApplicationRunner {
                                                 r.getString("published_id"),
                                                 r.getString("published_title"),
                                                 r.getInt("published_number")),
-                                toolProgress(r.getString("tool_progress"))),
+                                toolProgress(r.getString("tool_progress")),
+                                r.getString("parts_snapshot") == null
+                                        ? null
+                                        : json.readValue(
+                                                r.getString("parts_snapshot"), ReplyParts.class)),
                 args);
     }
 
@@ -626,7 +691,7 @@ public class TaskService implements ApplicationRunner {
         boolean[] acquired = {false};
         String[] initializedInstructions = {""};
         String id = UUID.randomUUID().toString();
-        var replyBuffer = new LiveReply("");
+        var replyBuffer = new LiveReply(id, "");
         Task accepted;
         try {
             accepted =
@@ -823,7 +888,7 @@ public class TaskService implements ApplicationRunner {
     }
 
     private void dispatch(QueueHead head) {
-        var replyBuffer = new LiveReply("");
+        var replyBuffer = new LiveReply(head.taskId(), "");
         TaskRunner.Input input = null;
         try {
             input = tx.execute(status -> promote(head, replyBuffer));
@@ -957,7 +1022,17 @@ public class TaskService implements ApplicationRunner {
                                 if (status == STATUS_ROLLED_BACK) live.unseal();
                             }
                         });
+        saveParts(live.terminal(null));
         if (!snapshot.equals(live.prefix)) saveReply(taskId, conversationId, snapshot);
+    }
+
+    private void saveParts(ReplyParts snapshot) {
+        db.update(
+                "UPDATE tasks SET parts_snapshot=?,parts_revision=? WHERE id=? AND parts_revision<?",
+                json.writeValueAsString(snapshot),
+                snapshot.revision(),
+                snapshot.taskId(),
+                snapshot.revision());
     }
 
     private void saveReply(String taskId, String conversationId, String reply) {
@@ -982,6 +1057,8 @@ public class TaskService implements ApplicationRunner {
                     var current = query("id=? FOR UPDATE", input.taskId()).getFirst();
                     if (!current.status().equals("RUNNING")) return;
                     if (draft != null) documents.publish(input, draft);
+                    var live = liveReplies.get(input.taskId());
+                    if (live != null) saveParts(live.terminal(reply));
                     saveReply(input.taskId(), input.conversationId(), input.partialReply() + reply);
                     db.update(
                             "UPDATE tasks SET status='COMPLETED',updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",
@@ -1134,7 +1211,7 @@ public class TaskService implements ApplicationRunner {
                                         db.queryForMap(
                                                 "SELECT project_instructions,agent_instructions FROM tasks WHERE id=?",
                                                 id);
-                                var buffer = new LiveReply(partial);
+                                var buffer = new LiveReply(id, partial);
                                 liveReplies.put(id, buffer);
                                 execution[0] =
                                         new TaskRunner.Input(

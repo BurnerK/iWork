@@ -25,6 +25,20 @@ export const toolProgress = z.object({
   status: z.enum(['RUNNING', 'COMPLETED', 'FAILED']),
 })
 export type ToolProgress = z.infer<typeof toolProgress>
+export const replyPartsSnapshot = z.object({
+  taskId: text,
+  revision: number,
+  parts: z.array(
+    z.object({
+      id: text,
+      kind: z.literal('text'),
+      status: z.enum(['streaming', 'completed', 'interrupted']),
+      text,
+      truncated: flag,
+    })
+  ),
+})
+export type ReplyPartsSnapshot = z.infer<typeof replyPartsSnapshot>
 const version = publishedVersion.extend({
   id: text,
   taskId: text,
@@ -40,6 +54,7 @@ const task = id.extend({
   agentName: nullableText.optional(),
   errorCode: nullableText.optional(),
   publishedVersion: publishedVersion.nullable().optional(),
+  partsSnapshot: replyPartsSnapshot.nullish(),
   toolProgress: z.array(toolProgress).optional(),
 })
 const message = z.object({

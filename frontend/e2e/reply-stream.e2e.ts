@@ -24,6 +24,7 @@ for (const width of [390, 1280]) {
     })
     let completed = false
     const paragraphs = Array.from({ length: 36 }, (_, i) => `段落 ${i + 1}`).join('\n\n')
+    const intro = '我先核对资料。'
     const final = `## 本次回复\n\n${paragraphs}\n\n已保存正文`
     await page.route('**/api/**', async (route) => {
       const { pathname, searchParams } = new URL(route.request().url())
@@ -45,6 +46,28 @@ for (const width of [390, 1280]) {
             {
               id: 'running',
               requestId: 'request',
+              partsSnapshot: completed
+                ? {
+                    taskId: 'running',
+                    revision: 5,
+                    parts: [
+                      {
+                        id: 'one',
+                        kind: 'text',
+                        status: 'completed',
+                        text: intro,
+                        truncated: false,
+                      },
+                      {
+                        id: 'two',
+                        kind: 'text',
+                        status: 'completed',
+                        text: final,
+                        truncated: false,
+                      },
+                    ],
+                  }
+                : null,
               status: completed ? 'COMPLETED' : 'RUNNING',
               executionState: completed ? 'STOPPED' : 'RUNNING',
             },
@@ -68,11 +91,29 @@ for (const width of [390, 1280]) {
     await expect(page.getByRole('heading', { name: '先前回复' })).toBeVisible()
     await expect(page.getByRole('status').filter({ hasText: '运行中' })).toBeVisible()
     await expect(page.getByRole('button', { name: '查看用量' })).toBeHidden()
+    await page.evaluate((intro) => {
+      for (const data of [
+        {
+          type: 'CUSTOM',
+          name: 'iwork.parts_snapshot',
+          value: {
+            taskId: 'running',
+            revision: 1,
+            parts: [
+              { id: 'one', kind: 'text', status: 'completed', text: intro, truncated: false },
+            ],
+          },
+        },
+        { type: 'TEXT_MESSAGE_START', messageId: 'two' },
+      ])
+        window.dispatchEvent(new CustomEvent('reply', { detail: JSON.stringify(data) }))
+    }, intro)
+    await expect(page.getByText(intro, { exact: true })).toBeVisible()
     const sendDelta = (delta: string) =>
       page.evaluate((delta) => {
         window.dispatchEvent(
           new CustomEvent('reply', {
-            detail: JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta }),
+            detail: JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'two', delta }),
           })
         )
       }, delta)
@@ -106,6 +147,11 @@ for (const width of [390, 1280]) {
     )
     await expect(page.getByText('已完成', { exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: '本次回复' })).toHaveCount(1)
+    await page.reload()
+    const turn = page.locator('.task-turn').filter({ hasText: intro })
+    await expect(turn.locator('p').first()).toContainText('请分析这件事')
+    await expect(turn.locator('.markdown-content')).toHaveText([intro, /本次回复/])
+    await expect(page.getByRole('heading', { name: '先前回复' })).toBeAttached()
   })
 }
 

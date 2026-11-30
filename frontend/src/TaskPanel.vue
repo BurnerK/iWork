@@ -8,7 +8,7 @@ import UsagePanel from './UsagePanel.vue'
 import MaterialPanel from './MaterialPanel.vue'
 import { ApiError, errorMessage, request } from './api'
 import { submitRun, useRunStream, type RunRequest } from './agUi'
-import type { ToolProgress } from './apiSchemas'
+import type { ToolProgress, ReplyPartsSnapshot } from './apiSchemas'
 const props = defineProps<{
   conversationId?: string
   ownerId: string
@@ -25,6 +25,7 @@ type Task = {
   outputMode?: string
   id: string
   publishedVersion?: PublishedVersion | null
+  partsSnapshot?: ReplyPartsSnapshot | null
   toolProgress?: ToolProgress[]
   requestId: string
   replyTaskId?: string | null
@@ -143,8 +144,8 @@ function returnToLatest() {
   thread.value?.focus({ preventScroll: true })
 }
 const runningTask = computed(() => tasks.value.find((task) => task.status === 'RUNNING'))
-const { liveReply, liveTools } = useRunStream(() => runningTask.value?.id, load)
-watch([liveReply, liveTools], keepFollowing, { flush: 'post' })
+const { liveReply, liveTools, liveParts } = useRunStream(() => runningTask.value?.id, load)
+watch([liveReply, liveTools, liveParts], keepFollowing, { flush: 'post' })
 const storageKey = computed(() => `iwork-pending:${props.ownerId}:${conversationId.value}`)
 const draftKey = computed(() => `iwork-first-send:${props.ownerId}`)
 function acceptPending() {
@@ -224,6 +225,7 @@ const turns = computed(() => {
       prompt?: Message
       reply?: Message
       task?: Task
+      parts?: ReplyPartsSnapshot['parts']
       tools?: ToolProgress[]
       publishedVersion?: PublishedVersion | null
     }
@@ -241,6 +243,10 @@ const turns = computed(() => {
     const key = replyId(task)
     const group = groups.get(key) ?? {}
     group.task = task
+    const observed = liveParts.value
+    const snapshot =
+      observed?.taskId === task.id && task.status === 'RUNNING' ? observed : task.partsSnapshot
+    if (!task.replyTaskId || task.replyTaskId === task.id) group.parts = snapshot?.parts
     group.publishedVersion =
       task.status === 'COMPLETED' ? (group.publishedVersion ?? task.publishedVersion) : null
     const saved = task.toolProgress ?? []
@@ -574,6 +580,7 @@ onUnmounted(() => {
               v-if="
                 turn.task?.status === 'RUNNING' ||
                 turn.publishedVersion ||
+                turn.parts?.length ||
                 turn.tools?.length ||
                 turn.reply ||
                 turn.task?.status === 'FAILED' ||
@@ -592,8 +599,14 @@ onUnmounted(() => {
                   </li>
                 </ul>
               </div>
+              <template v-if="turn.parts?.length">
+                <template v-for="part in turn.parts" :key="part.id">
+                  <MarkdownContent :content="part.text" />
+                  <p v-if="part.truncated" class="hint">此段内容已截断</p>
+                </template>
+              </template>
               <MarkdownContent
-                v-if="
+                v-else-if="
                   liveReply?.content &&
                   liveReply.taskId === turn.task?.id &&
                   (turn.task.status === 'RUNNING' || !turn.reply)

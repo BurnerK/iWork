@@ -134,16 +134,17 @@ class TaskLifecycleTest {
                     queuedExecutions.add(input.message());
                 if (input.message().equals("hold")) Thread.sleep(30000);
                 if (agUiReply) {
-                    input.replyDelta().accept("reply", "第一段。");
+                    input.replyDelta().accept("first", "text", "第一段。");
                     if (!releaseQueueGate.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS))
                         throw new IllegalStateException("Reply gate timed out");
-                    input.replyDelta().accept("reply", "第二段。");
+                    input.replyDelta()
+                            .accept(detachedDocument ? "first" : "second", "text", "第二段。");
                     if (detachedDocument) {
                         if (!finishAgUiDocument.tryAcquire(15, TimeUnit.SECONDS))
                             throw new IllegalStateException("Document gate timed out");
                         documents.new Tools(input).prepare("周报", "# 周报\n本周进展。");
                     }
-                    return "第一段。第二段。";
+                    return detachedDocument ? "第一段。第二段。" : "第二段。";
                 }
                 if (input.message().equals("fail"))
                     throw new IllegalStateException("private-provider-detail");
@@ -490,7 +491,7 @@ class TaskLifecycleTest {
                 assertThat(observer.statusCode()).isEqualTo(200);
                 try (var observed = observer.body()) {
                     assertThat(
-                                    observed.filter(line -> line.contains("MESSAGES_SNAPSHOT"))
+                                    observed.filter(line -> line.contains("iwork.parts_snapshot"))
                                             .findFirst())
                             .hasValueSatisfying(line -> assertThat(line).contains("第一段。"));
                 }
@@ -550,6 +551,13 @@ class TaskLifecycleTest {
                                                                 .equals("TEXT_MESSAGE_CONTENT"))
                                         .map(event -> event.get("delta").asString()))
                         .containsExactly("第二段。");
+                var restoredTask =
+                        json.readTree(
+                                admin.request("GET", "/api/tasks/" + taskId, null, false).body());
+                var parts = restoredTask.path("partsSnapshot").path("parts");
+                assertThat(parts).hasSize(2);
+                assertThat(parts.get(0).path("text").asString()).isEqualTo("第一段。");
+                assertThat(parts.get(1).path("text").asString()).isEqualTo("第二段。");
                 assertThat(admin.request("POST", path, first, true).body())
                         .contains(taskId, "RUN_FINISHED");
                 assertThat(
@@ -649,19 +657,18 @@ class TaskLifecycleTest {
                 .isEqualTo(versionId);
         assertThat(history.get(3).path("content").asString()).isEqualTo("Fixture reply");
         var restored = admin.request("GET", "/api/tasks/" + taskId + "/ag-ui", null, false);
-        assertThat(restored.body()).contains("MESSAGES_SNAPSHOT", "第一段。第二段。", "RUN_FINISHED");
+        assertThat(restored.body()).contains("iwork.parts_snapshot", "第一段。第二段。", "RUN_FINISHED");
     }
 
     private String readAgUiSnapshot(Iterator<String> events, String taskId) {
         assertThat(events.next()).contains("RUN_STARTED");
         assertThat(events.next()).contains(taskId, "RUNNING");
         var snapshot = json.readTree(events.next().substring(5));
-        assertThat(snapshot.path("type").asString()).isEqualTo("MESSAGES_SNAPSHOT");
-        return snapshot.path("messages").path(0).path("content").asString();
+        assertThat(snapshot.path("name").asString()).isEqualTo("iwork.parts_snapshot");
+        return snapshot.path("value").path("parts").path(0).path("text").asString();
     }
 
     private String readAgUiDelta(Iterator<String> events) {
-        assertThat(events.next()).contains("TEXT_MESSAGE_START");
         var delta = json.readTree(events.next().substring(5));
         assertThat(delta.path("type").asString()).isEqualTo("TEXT_MESSAGE_CONTENT");
         return delta.path("delta").asString();

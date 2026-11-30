@@ -1,5 +1,10 @@
 import { shallowRef, watch } from 'vue'
-import { toolProgress, type ToolProgress } from './apiSchemas'
+import {
+  replyPartsSnapshot,
+  type ReplyPartsSnapshot,
+  toolProgress,
+  type ToolProgress,
+} from './apiSchemas'
 import { z } from 'zod'
 import { ApiError, fetchApi } from './api'
 
@@ -69,6 +74,7 @@ export async function submitRun(threadId: string, { requestId, message, ...optio
 }
 
 export function useRunStream(runningTaskId: () => string | undefined, onFinished: () => void) {
+  const liveParts = shallowRef<ReplyPartsSnapshot>()
   const liveReply = shallowRef<{ taskId: string; content: string }>()
   const liveTools = shallowRef<{ taskId: string; events: ToolProgress[] }>()
 
@@ -77,6 +83,7 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
     (taskId, _, onCleanup) => {
       if (!taskId || typeof EventSource === 'undefined') return
       const stream = new EventSource(`/api/tasks/${encodeURIComponent(taskId)}/ag-ui`)
+      let ordered: ReplyPartsSnapshot | undefined
       let content = ''
       let events: ToolProgress[] = []
       let closed = false
@@ -96,10 +103,17 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
         }
         switch (update?.type) {
           case 'RUN_STARTED':
+            ordered = undefined
             content = ''
             events = []
             return
           case 'CUSTOM': {
+            if (update.name === 'iwork.parts_snapshot') {
+              const parsed = replyPartsSnapshot.safeParse(update.value)
+              if (parsed.success && parsed.data.taskId === taskId)
+                liveParts.value = ordered = parsed.data
+              return
+            }
             if (update.name !== 'iwork.tool') return
             const progress = toolProgress.safeParse(update.value)
             if (!progress.success) return
@@ -108,7 +122,46 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
               liveTools.value = { taskId, events: [...events] }
             return
           }
+          case 'TEXT_MESSAGE_START':
+            if (
+              ordered &&
+              typeof update.messageId === 'string' &&
+              !ordered.parts.some((part) => part.id === update.messageId)
+            ) {
+              ordered = {
+                ...ordered,
+                parts: [
+                  ...ordered.parts,
+                  {
+                    id: update.messageId,
+                    kind: 'text',
+                    text: '',
+                    status: 'streaming',
+                    truncated: false,
+                  },
+                ],
+              }
+              liveParts.value = ordered
+            }
+            return
+          case 'TEXT_MESSAGE_END':
           case 'TEXT_MESSAGE_CONTENT':
+            if (ordered) {
+              if (update.type === 'TEXT_MESSAGE_CONTENT' && typeof update.delta !== 'string') return
+              ordered = {
+                ...ordered,
+                parts: ordered.parts.map((part) =>
+                  part.id !== update.messageId
+                    ? part
+                    : update.type === 'TEXT_MESSAGE_END'
+                      ? { ...part, status: 'completed' }
+                      : { ...part, text: part.text + update.delta }
+                ),
+              }
+              liveParts.value = ordered
+              return
+            }
+            if (update.type === 'TEXT_MESSAGE_END') return
             if (typeof update.delta !== 'string') return
             content += update.delta
             break
@@ -129,5 +182,5 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
     },
     { immediate: true }
   )
-  return { liveReply, liveTools }
+  return { liveReply, liveTools, liveParts }
 }

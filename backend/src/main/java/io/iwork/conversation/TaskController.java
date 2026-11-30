@@ -158,7 +158,7 @@ class TaskController {
                                                                     new ArrayList<>(
                                                                             reply.update(
                                                                                     update
-                                                                                            .reply()));
+                                                                                            .partsSnapshot()));
                                                             events.addAll(
                                                                     reply.tools(update.tools()));
                                                             return events;
@@ -167,7 +167,11 @@ class TaskController {
                             reply.finished = true;
                             return state.concatWith(
                                             Flux.fromIterable(
-                                                    reply.update(tasks.savedReply(current))))
+                                                    current.partsSnapshot() == null
+                                                            ? reply.update(
+                                                                    tasks.savedReply(current))
+                                                            : reply.update(
+                                                                    current.partsSnapshot())))
                                     .concatWith(
                                             Flux.fromIterable(reply.tools(current.toolProgress())))
                                     .concatWith(
@@ -189,6 +193,7 @@ class TaskController {
         private boolean finished;
         private boolean open;
         private int sentTools;
+        private ReplyParts previous;
 
         AgUiReply(TaskService.Task task, boolean restoreReply) {
             this.threadId = task.conversationId();
@@ -196,6 +201,43 @@ class TaskController {
             this.messageId = task.id() + "-reply";
             this.status = task.status();
             this.snapshotPending = restoreReply;
+        }
+
+        List<AguiEvent> update(ReplyParts next) {
+            if (previous != null && previous.revision() == next.revision()) return List.of();
+            var before = previous == null ? List.<ReplyParts.Part>of() : previous.parts();
+            previous = next;
+            var events = new ArrayList<AguiEvent>();
+            for (int index = 0; !snapshotPending && index < next.parts().size(); index++) {
+                var part = next.parts().get(index);
+                var old = index < before.size() ? before.get(index) : null;
+                var prefix = old == null ? "" : old.text();
+                if (part.truncated() && (old == null || !old.truncated())
+                        || part.status().equals("interrupted")
+                        || !part.text().startsWith(prefix)) {
+                    snapshotPending = true;
+                    break;
+                }
+                if (old == null)
+                    events.add(
+                            new AguiEvent.TextMessageStart(
+                                    threadId, runId, part.id(), "assistant"));
+                if (part.text().length() > prefix.length())
+                    events.add(
+                            new AguiEvent.TextMessageContent(
+                                    threadId,
+                                    runId,
+                                    part.id(),
+                                    part.text().substring(prefix.length())));
+                if (part.status().equals("completed")
+                        && (old == null || !part.status().equals(old.status())))
+                    events.add(new AguiEvent.TextMessageEnd(threadId, runId, part.id()));
+            }
+            if (snapshotPending) {
+                snapshotPending = false;
+                return List.of(new AguiEvent.Custom(threadId, runId, "iwork.parts_snapshot", next));
+            }
+            return events;
         }
 
         List<AguiEvent> update(String next) {

@@ -150,7 +150,10 @@ public class HarnessTaskRunner implements TaskRunner {
                                                                         AgentEvent
                                                                                 .METADATA_GENERATE_REASON)))
                                             input.replyDelta()
-                                                    .accept(text.getReplyId(), text.getDelta());
+                                                    .accept(
+                                                            text.getReplyId(),
+                                                            text.getBlockId(),
+                                                            text.getDelta());
                                     })
                             .ofType(AgentResultEvent.class)
                             .map(AgentResultEvent::getResult)

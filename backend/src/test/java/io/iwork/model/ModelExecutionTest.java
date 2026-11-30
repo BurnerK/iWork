@@ -394,7 +394,7 @@ class ModelExecutionTest {
         }
         assertThat(savedReplyCount).isEqualTo(1);
         assertThat(admin.request("GET", replyPath, null, false).body())
-                .contains("MESSAGES_SNAPSHOT", "模型完成", "RUN_FINISHED")
+                .contains("iwork.parts_snapshot", "模型完成", "RUN_FINISHED")
                 .doesNotContain("TEXT_MESSAGE_CONTENT", "private-reasoning-fixture");
         var storedCall =
                 json.readTree(
@@ -628,7 +628,7 @@ class ModelExecutionTest {
                         "TEXT",
                         "",
                         "",
-                        (id, delta) -> {},
+                        (id, block, delta) -> {},
                         progress -> {});
         var summaryMessage =
                 io.agentscope.core.message.Msg.builder()

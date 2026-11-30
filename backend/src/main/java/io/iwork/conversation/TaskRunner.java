@@ -2,13 +2,16 @@ package io.iwork.conversation;
 
 import io.iwork.identity.Caller;
 import java.util.UUID;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** Runs outside database transactions; only TaskService may publish business results. */
 public interface TaskRunner {
     record ToolProgress(String id, String name, String materialLabel, String status) {}
+
+    interface TextDelta {
+        void accept(String replyId, String blockId, String delta);
+    }
 
     record Input(
             String taskId,
@@ -19,7 +22,7 @@ public interface TaskRunner {
             String outputMode,
             String instructions,
             String partialReply,
-            BiConsumer<String, String> replyDelta,
+            TextDelta replyDelta,
             Consumer<ToolProgress> toolProgress) {
         public <T> T observeTool(String name, String materialLabel, Supplier<T> execute) {
             String id = UUID.randomUUID().toString();

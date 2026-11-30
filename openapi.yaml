@@ -3088,6 +3088,31 @@ components:
         updatedAt:
           type: string
           format: date-time
+    io.iwork.conversation.ReplyParts:
+      type: object
+      properties:
+        parts:
+          type: array
+          items:
+            $ref: "#/components/schemas/io.iwork.conversation.ReplyParts.Part"
+        revision:
+          type: integer
+          format: int64
+        taskId:
+          type: string
+    io.iwork.conversation.ReplyParts.Part:
+      type: object
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        status:
+          type: string
+        text:
+          type: string
+        truncated:
+          type: boolean
     io.iwork.conversation.TaskRunner.ToolProgress:
       type: object
       properties:
@@ -3179,6 +3204,8 @@ components:
           type: string
         outputMode:
           type: string
+        partsSnapshot:
+          $ref: "#/components/schemas/io.iwork.conversation.ReplyParts"
         projectId:
           type: string
         projectName:
