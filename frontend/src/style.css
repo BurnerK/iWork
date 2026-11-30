@@ -897,7 +897,7 @@ summary:hover,
   max-width: 720px;
   margin-inline: auto;
 }
-.messages li {
+.messages > li {
   margin-bottom: 24px;
 }
 .tool-progress {
@@ -915,6 +915,21 @@ summary:hover,
   border-radius: var(--radius-card);
   font-size: var(--text-ui);
   overflow-wrap: anywhere;
+}
+.task-turn .markdown-content {
+  line-height: 1.65;
+}
+.task-turn .markdown-content :is(p, ul, ol, pre, blockquote) {
+  margin-block: 0 12px;
+}
+.task-turn .markdown-content li + li {
+  margin-top: 4px;
+}
+.task-turn .markdown-content > :last-child {
+  margin-bottom: 0;
+}
+.reasoning-part + .markdown-content {
+  margin-top: 12px;
 }
 .messages .tool-progress li {
   margin-bottom: 2px;
@@ -1066,10 +1081,16 @@ button[aria-disabled='true'] {
   margin-bottom: 32px;
 }
 .task-status {
+  font-size: var(--text-ui);
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 8px 16px;
+}
+.task-status:has(> div:empty) {
+  display: none;
 }
 #task-message {
   min-height: 56px;

@@ -36,7 +36,8 @@ try {
   process.stdout.write('admit-read\n')
 
   async function checkParts(tab) {
-    await expect(tab.getByText('已完成', { exact: true })).toBeVisible()
+    await expect(tab.getByRole('button', { name: '暂停回答' })).toBeHidden()
+    await expect(tab.getByText('已完成', { exact: true })).toHaveCount(0)
     const reply = tab.getByLabel('助手', { exact: true })
     await expect(reply.locator('.reasoning-text, .markdown-content, .tool-card')).toHaveText([
       '先核对资料',

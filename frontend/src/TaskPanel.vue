@@ -2,10 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import ReasoningPart from './ReasoningPart.vue'
 import MarkdownContent from './MarkdownContent.vue'
-import DiagnosticsPanel from './DiagnosticsPanel.vue'
 import DocumentPanel from './DocumentPanel.vue'
-import ParsingPanel from './ParsingPanel.vue'
-import UsagePanel from './UsagePanel.vue'
 import MaterialPanel from './MaterialPanel.vue'
 import { ApiError, errorMessage, request } from './api'
 import { submitRun, useRunStream, type RunRequest } from './agUi'
@@ -164,9 +161,6 @@ function clearPending() {
   localStorage.removeItem(storageKey.value)
   pending.value = null
 }
-const diagnosticTaskId = ref('')
-const usageTaskId = ref(''),
-  parsingTaskId = ref('')
 const taskPage = ref(0),
   moreTasks = ref(false),
   moreMessages = ref(false)
@@ -181,8 +175,6 @@ const queuedItems = ref<QueuedItem[]>([]),
   messageInput = ref<HTMLTextAreaElement>()
 let queueRevision = 0
 const labels: Record<string, string> = {
-  RUNNING: '运行中',
-  COMPLETED: '已完成',
   FAILED: '失败',
   CANCELLED: '已取消',
   PAUSED: '已暂停',
@@ -588,8 +580,7 @@ onUnmounted(() => {
       >
         <div v-for="[taskId, turn] in turns" :key="taskId" class="task-turn">
           <ol class="messages">
-            <li v-if="turn.prompt" class="user-message">
-              <small>你</small>
+            <li v-if="turn.prompt" class="user-message" aria-label="你的消息">
               <p>{{ turn.prompt.content }}</p>
             </li>
             <li
@@ -605,9 +596,6 @@ onUnmounted(() => {
               "
               aria-label="助手"
             >
-              <p v-if="turn.task?.status === 'RUNNING'" class="hint" role="status">
-                {{ labels.RUNNING }}
-              </p>
               <div aria-live="polite" aria-relevant="additions text">
                 <template v-if="turn.parts && turn.task">
                   <span
@@ -707,7 +695,7 @@ onUnmounted(() => {
           <div v-if="turn.task" class="task-status" aria-label="任务状态">
             <div>
               <span
-                v-if="!['RUNNING', 'PAUSED', 'FAILED'].includes(turn.task.status)"
+                v-if="!['RUNNING', 'PAUSED', 'FAILED', 'COMPLETED'].includes(turn.task.status)"
                 role="status"
                 >{{
                   turn.task.errorCode === 'process_restarted'
@@ -719,54 +707,15 @@ onUnmounted(() => {
                 >已请求停止，执行结束尚待确认。</small
               ><small
                 v-if="turn.task.status === 'CANCELLED' && turn.task.executionState === 'STOPPED'"
-                >本地执行已结束，不代表供应商已停止。处理容器状态见资料处理。</small
+                >本地执行已结束，不代表供应商已停止。</small
               ><small v-if="turn.task.executionState === 'UNKNOWN'">执行状态未知。</small
               ><small v-if="turn.task.errorCode && turn.task.status !== 'FAILED'">{{
                 errorMessage(new ApiError(400, turn.task.errorCode))
               }}</small>
             </div>
-            <details class="task-details">
-              <summary>任务详情</summary>
-              <small>任务 {{ turn.task.id }}</small>
-              <small v-if="turn.task.status === 'RUNNING'">关闭页面不会取消任务。</small>
-              <button
-                type="button"
-                class="secondary"
-                :aria-expanded="usageTaskId === turn.task.id"
-                @click="usageTaskId = usageTaskId === turn.task.id ? '' : turn.task.id"
-              >
-                查看用量</button
-              ><button
-                type="button"
-                class="secondary"
-                :aria-expanded="parsingTaskId === turn.task.id"
-                @click="parsingTaskId = parsingTaskId === turn.task.id ? '' : turn.task.id"
-              >
-                资料处理</button
-              ><button
-                type="button"
-                class="secondary"
-                :aria-expanded="diagnosticTaskId === turn.task.id"
-                @click="diagnosticTaskId = diagnosticTaskId === turn.task.id ? '' : turn.task.id"
-              >
-                运行诊断
-              </button>
-            </details>
           </div>
         </div>
       </DocumentPanel>
-      <DiagnosticsPanel
-        v-if="diagnosticTaskId"
-        :key="diagnosticTaskId"
-        :task-id="diagnosticTaskId"
-      />
-      <ParsingPanel v-if="parsingTaskId" :key="parsingTaskId" :task-id="parsingTaskId" />
-      <UsagePanel
-        v-if="usageTaskId"
-        :key="usageTaskId"
-        :task-id="usageTaskId"
-        :running="tasks.some((task) => task.id === usageTaskId && task.status === 'RUNNING')"
-      />
       <button
         v-if="moreTasks"
         type="button"

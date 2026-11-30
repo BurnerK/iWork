@@ -130,7 +130,7 @@ for (const width of [390, 1280]) {
     })
     await page.goto('/#/conversations/first')
     await expect(page.getByRole('heading', { name: '先前回复' })).toBeVisible()
-    await expect(page.getByRole('status').filter({ hasText: '运行中' })).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: '运行中' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: '查看用量' })).toBeHidden()
     await page.evaluate(
       ({ intro, tools }) => {
@@ -223,7 +223,10 @@ for (const width of [390, 1280]) {
         })
       )
     )
-    await expect(page.getByText('已完成', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '暂停回答' })).toBeHidden()
+    await expect(page.getByText('已完成', { exact: true })).toHaveCount(0)
+    await expect(page.locator('.task-status').last()).toBeHidden()
+    await expect(page.getByText('任务详情', { exact: true })).toHaveCount(0)
     await expect(page.getByRole('heading', { name: '本次回复' })).toHaveCount(1)
     olderPage = true
     await page.reload()
@@ -634,7 +637,8 @@ test('refreshes and reconnects from two tabs to the same running task', async ({
   completed = true
   for (const tab of [page, other]) {
     await expect(tab.getByText(final, { exact: true })).toBeVisible()
-    await expect(tab.getByText('已完成', { exact: true })).toBeVisible()
+    await expect(tab.getByRole('button', { name: '暂停回答' })).toBeHidden()
+    await expect(tab.getByText('已完成', { exact: true })).toHaveCount(0)
     await expect(tab.getByRole('button', { name: '周报 · 版本 1' })).toHaveCount(1)
   }
 })
