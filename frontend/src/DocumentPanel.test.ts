@@ -60,3 +60,15 @@ it('keeps the last successful page when loading the next page fails', async () =
   )
   panel.unmount()
 })
+it('hides the version browser in a conversation with no saved documents', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(apiResponse(JSON.stringify({ items: [], hasMore: false })))
+  )
+  const panel = mount(DocumentPanel, {
+    props: { conversationId: 'conversation', revision: '', conversationPreview: true },
+  })
+  await flushPromises()
+  expect(panel.find('details').exists()).toBe(false)
+  panel.unmount()
+})

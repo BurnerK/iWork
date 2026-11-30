@@ -124,7 +124,10 @@ onUnmounted(() => {
       :previewing="previewing"
       :preview-error="previewError"
     />
-    <details :open="!conversationPreview">
+    <details
+      v-if="!conversationPreview || items.length || all || page || error"
+      :open="!conversationPreview"
+    >
       <summary v-if="conversationPreview">浏览文档版本</summary>
       <h2>正式文档</h2>
       <p class="hint">只有已保存的版本显示在这里。Markdown 原样预览，不执行其中的 HTML 或代码。</p>
