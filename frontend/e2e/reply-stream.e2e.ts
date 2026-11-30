@@ -52,10 +52,24 @@ for (const width of [390, 1280]) {
                     revision: 5,
                     parts: [
                       {
+                        id: 'thought',
+                        kind: 'reasoning',
+                        status: 'completed',
+                        text: '核对条款',
+                        truncated: false,
+                      },
+                      {
                         id: 'one',
                         kind: 'text',
                         status: 'completed',
                         text: intro,
+                        truncated: false,
+                      },
+                      {
+                        id: 'thought2',
+                        kind: 'reasoning',
+                        status: 'completed',
+                        text: '整理答案',
                         truncated: false,
                       },
                       {
@@ -100,15 +114,37 @@ for (const width of [390, 1280]) {
             taskId: 'running',
             revision: 1,
             parts: [
+              {
+                id: 'thought',
+                kind: 'reasoning',
+                status: 'completed',
+                text: '核对条款',
+                truncated: false,
+              },
               { id: 'one', kind: 'text', status: 'completed', text: intro, truncated: false },
             ],
           },
         },
-        { type: 'TEXT_MESSAGE_START', messageId: 'two' },
+        { type: 'REASONING_MESSAGE_START', messageId: 'thought2' },
+        { type: 'REASONING_MESSAGE_CONTENT', messageId: 'thought2', delta: '整理' },
       ])
         window.dispatchEvent(new CustomEvent('reply', { detail: JSON.stringify(data) }))
     }, intro)
     await expect(page.getByText(intro, { exact: true })).toBeVisible()
+    const thoughts = page.getByRole('button', { name: '思考过程' })
+    await expect(thoughts).toHaveCount(2)
+    await thoughts.nth(1).press('Enter')
+    await expect(thoughts.nth(1)).toHaveAttribute('aria-expanded', 'false')
+    await page.evaluate(() => {
+      for (const data of [
+        { type: 'REASONING_MESSAGE_CONTENT', messageId: 'thought2', delta: '答案' },
+        { type: 'REASONING_MESSAGE_END', messageId: 'thought2' },
+        { type: 'TEXT_MESSAGE_START', messageId: 'two' },
+      ])
+        window.dispatchEvent(new CustomEvent('reply', { detail: JSON.stringify(data) }))
+    })
+    await expect(page.getByText('整理答案', { exact: true })).toBeHidden()
+    await expect(page.getByText('核对条款', { exact: true })).toBeVisible()
     const sendDelta = (delta: string) =>
       page.evaluate((delta) => {
         window.dispatchEvent(
@@ -151,6 +187,9 @@ for (const width of [390, 1280]) {
     const turn = page.locator('.task-turn').filter({ hasText: intro })
     await expect(turn.locator('p').first()).toContainText('请分析这件事')
     await expect(turn.locator('.markdown-content')).toHaveText([intro, /本次回复/])
+    await expect(thoughts.nth(1)).toHaveAttribute('aria-expanded', 'false')
+    await thoughts.nth(1).press('Space')
+    await expect(page.getByText('整理答案', { exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: '先前回复' })).toBeAttached()
   })
 }

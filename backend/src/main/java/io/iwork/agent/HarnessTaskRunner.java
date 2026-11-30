@@ -4,6 +4,7 @@ import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
+import io.agentscope.core.event.ThinkingBlockDeltaEvent;
 import io.agentscope.core.message.*;
 import io.agentscope.core.state.InMemoryAgentStateStore;
 import io.agentscope.core.tool.Toolkit;
@@ -75,6 +76,7 @@ public class HarnessTaskRunner implements TaskRunner {
                 input.conversationId(),
                 "agent_state",
                 io.agentscope.core.state.AgentState.fromJsonString(prepared.state().toJson()));
+        var mainModel = models.forTask(input, "MAIN");
         var builder =
                 HarnessAgent.builder()
                         .name("iWork")
@@ -90,7 +92,7 @@ public class HarnessTaskRunner implements TaskRunner {
                                                 : "。DOCUMENT 模式必须调用 prepare_document 提供完整正文；不能仅在聊天中宣称已保存。工具成功后，聊天回复用一两句话概括本次生成的内容或修订要点，不重复正文。如果提供 read_document_version，必须读取选定来源版本，再按本次要求生成新版本正文；不覆盖旧版本。")
                                         + "\n本次初始化指令（项目指令作为工作背景，智能体指令作为处理方式；本次用户要求优先，不改变平台工具及权限边界）："
                                         + input.instructions())
-                        .model(models.forTask(input, "MAIN"))
+                        .model(mainModel)
                         .toolkit(toolkit)
                         .maxIters(4)
                         .maxRetries(1)
@@ -143,17 +145,28 @@ public class HarnessTaskRunner implements TaskRunner {
                     agent.streamEvents(message, context)
                             .doOnNext(
                                     event -> {
-                                        if (event instanceof TextBlockDeltaEvent text
-                                                && (text.getMetadata() == null
-                                                        || !text.getMetadata()
+                                        if (event.getSource() != null
+                                                || event.getMetadata() != null
+                                                        && event.getMetadata()
                                                                 .containsKey(
                                                                         AgentEvent
-                                                                                .METADATA_GENERATE_REASON)))
+                                                                                .METADATA_GENERATE_REASON))
+                                            return;
+                                        if (event instanceof TextBlockDeltaEvent text)
                                             input.replyDelta()
                                                     .accept(
                                                             text.getReplyId(),
                                                             text.getBlockId(),
+                                                            "text",
                                                             text.getDelta());
+                                        else if (event instanceof ThinkingBlockDeltaEvent thought
+                                                && mainModel.displaysReasoning())
+                                            input.replyDelta()
+                                                    .accept(
+                                                            thought.getReplyId(),
+                                                            thought.getBlockId(),
+                                                            "reasoning",
+                                                            thought.getDelta());
                                     })
                             .ofType(AgentResultEvent.class)
                             .map(AgentResultEvent::getResult)

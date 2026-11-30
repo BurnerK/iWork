@@ -31,7 +31,7 @@ export const replyPartsSnapshot = z.object({
   parts: z.array(
     z.object({
       id: text,
-      kind: z.literal('text'),
+      kind: z.enum(['text', 'reasoning']),
       status: z.enum(['streaming', 'completed', 'interrupted']),
       text,
       truncated: flag,

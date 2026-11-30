@@ -5,6 +5,7 @@ import io.agentscope.core.model.*;
 import io.agentscope.core.model.transport.*;
 import io.agentscope.core.util.JsonUtils;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
+import io.agentscope.extensions.model.openai.compat.deepseek.DeepSeekFormatter;
 import io.iwork.conversation.TaskRunner;
 import io.iwork.identity.ApiFailure;
 import java.net.URI;
@@ -61,8 +62,20 @@ public class GovernedModel {
                 .length;
     }
 
-    public Model forTask(TaskRunner.Input input, String purpose) {
-        return new Model() {
+    public abstract static class TaskModel implements Model {
+        private volatile boolean displayReasoning;
+
+        public boolean displaysReasoning() {
+            return displayReasoning;
+        }
+
+        void selectReasoning(boolean enabled) {
+            displayReasoning = enabled;
+        }
+    }
+
+    public TaskModel forTask(TaskRunner.Input input, String purpose) {
+        return new TaskModel() {
             public String getModelName() {
                 return input.modelId();
             }
@@ -102,6 +115,7 @@ public class GovernedModel {
                                                 call.baseUrl(),
                                                 call.apiKeyCiphertext());
                                 var approved = URI.create(call.baseUrl());
+                                boolean deepSeek = officialDeepSeek(approved, call.modelName());
                                 var finished = new java.util.concurrent.atomic.AtomicBoolean();
                                 var outputBytes = new java.util.concurrent.atomic.AtomicLong();
                                 HttpTransport observed =
@@ -116,16 +130,26 @@ public class GovernedModel {
                                                         () -> {
                                                             ModelCredentials.requireOrigin(
                                                                     approved, request.getUrl());
+                                                            boolean display =
+                                                                    deepSeek
+                                                                            && purpose.equals(
+                                                                                    "MAIN")
+                                                                            && allowsThinking(
+                                                                                    request,
+                                                                                    call
+                                                                                            .modelName());
+                                                            selectReasoning(display);
                                                             ledger.sent(call.id());
                                                             return transport.stream(request)
-                                                                    .doOnNext(
+                                                                    .map(
                                                                             raw ->
                                                                                     observe(
                                                                                             call
                                                                                                     .id(),
                                                                                             raw,
                                                                                             finished,
-                                                                                            outputBytes))
+                                                                                            outputBytes,
+                                                                                            display))
                                                                     .doOnComplete(
                                                                             () -> {
                                                                                 if (finished.get())
@@ -150,6 +174,8 @@ public class GovernedModel {
                                         OpenAIChatModel.builder()
                                                 .baseUrl(call.baseUrl())
                                                 .modelName(call.modelName())
+                                                .formatter(
+                                                        deepSeek ? new DeepSeekFormatter() : null)
                                                 .apiKey(key)
                                                 .stream(true)
                                                 .httpTransport(observed)
@@ -196,23 +222,42 @@ public class GovernedModel {
         };
     }
 
+    private static boolean officialDeepSeek(URI base, String model) {
+        return "https".equals(base.getScheme())
+                && "api.deepseek.com".equalsIgnoreCase(base.getHost())
+                && (base.getPort() == -1 || base.getPort() == 443)
+                && Set.of("", "/", "/v1", "/v1/").contains(base.getRawPath())
+                && Set.of("deepseek-flash", "deepseek-v4-pro").contains(model);
+    }
+
+    private boolean allowsThinking(HttpRequest request, String model) {
+        var body = json.readTree(request.getBody());
+        return Set.of("/chat/completions", "/v1/chat/completions")
+                        .contains(URI.create(request.getUrl()).getRawPath())
+                && model.equals(body.path("model").asString(""))
+                && (!body.has("thinking")
+                        || "enabled".equals(body.path("thinking").path("type").asString("")));
+    }
+
     private Long token(JsonNode usage, String field) {
         var value = usage.path(field);
         return value.isIntegralNumber() && value.canConvertToLong() ? value.longValue() : null;
     }
 
-    private void observe(
+    private String observe(
             String id,
             String raw,
             java.util.concurrent.atomic.AtomicBoolean finished,
-            java.util.concurrent.atomic.AtomicLong outputBytes) {
+            java.util.concurrent.atomic.AtomicLong outputBytes,
+            boolean display) {
         if (raw.equals("[DONE]")) {
             ledger.retain(() -> ledger.complete(id));
-            return;
+            return raw;
         }
         if (raw.length() > 1048576) throw new ApiFailure(502, "model_output_limit");
         var chunk = json.readTree(raw);
         long output = 0;
+        boolean sanitized = false;
         for (var choice : chunk.path("choices")) {
             if (choice.hasNonNull("finish_reason")) finished.set(true);
             var delta = choice.path("delta");
@@ -222,6 +267,18 @@ public class GovernedModel {
                             .asString("")
                             .getBytes(StandardCharsets.UTF_8)
                             .length;
+            if (display && delta instanceof tools.jackson.databind.node.ObjectNode fields) {
+                if (fields.has("reasoning")
+                        || fields.has("reasoning_details")
+                        || fields.has("reasoning_content")
+                                && !fields.path("reasoning_content").isString()) {
+                    fields.remove("reasoning");
+                    fields.remove("reasoning_details");
+                    if (!fields.path("reasoning_content").isString())
+                        fields.remove("reasoning_content");
+                    sanitized = true;
+                }
+            }
             if (delta.has("tool_calls"))
                 output +=
                         delta.get("tool_calls").toString().getBytes(StandardCharsets.UTF_8).length;
@@ -237,5 +294,6 @@ public class GovernedModel {
                                 token(usage, "completion_tokens"),
                                 chunk.path("id").asString(null))))
             throw new ApiFailure(503, "service_unavailable");
+        return sanitized ? json.writeValueAsString(chunk) : raw;
     }
 }

@@ -122,6 +122,7 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
               liveTools.value = { taskId, events: [...events] }
             return
           }
+          case 'REASONING_MESSAGE_START':
           case 'TEXT_MESSAGE_START':
             if (
               ordered &&
@@ -134,7 +135,7 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
                   ...ordered.parts,
                   {
                     id: update.messageId,
-                    kind: 'text',
+                    kind: update.type === 'REASONING_MESSAGE_START' ? 'reasoning' : 'text',
                     text: '',
                     status: 'streaming',
                     truncated: false,
@@ -144,16 +145,20 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
               liveParts.value = ordered
             }
             return
+          case 'REASONING_MESSAGE_END':
+          case 'REASONING_MESSAGE_CONTENT':
           case 'TEXT_MESSAGE_END':
           case 'TEXT_MESSAGE_CONTENT':
             if (ordered) {
-              if (update.type === 'TEXT_MESSAGE_CONTENT' && typeof update.delta !== 'string') return
+              const ended = update.type.endsWith('_END')
+              const kind = update.type.startsWith('REASONING_') ? 'reasoning' : 'text'
+              if (!ended && typeof update.delta !== 'string') return
               ordered = {
                 ...ordered,
                 parts: ordered.parts.map((part) =>
-                  part.id !== update.messageId
+                  part.id !== update.messageId || part.kind !== kind
                     ? part
-                    : update.type === 'TEXT_MESSAGE_END'
+                    : ended
                       ? { ...part, status: 'completed' }
                       : { ...part, text: part.text + update.delta }
                 ),
@@ -161,7 +166,7 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
               liveParts.value = ordered
               return
             }
-            if (update.type === 'TEXT_MESSAGE_END') return
+            if (update.type !== 'TEXT_MESSAGE_CONTENT') return
             if (typeof update.delta !== 'string') return
             content += update.delta
             break

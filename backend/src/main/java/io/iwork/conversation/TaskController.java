@@ -218,20 +218,33 @@ class TaskController {
                     snapshotPending = true;
                     break;
                 }
+                boolean reasoning = part.kind().equals("reasoning");
                 if (old == null)
                     events.add(
-                            new AguiEvent.TextMessageStart(
-                                    threadId, runId, part.id(), "assistant"));
+                            reasoning
+                                    ? new AguiEvent.ReasoningMessageStart(
+                                            threadId, runId, part.id(), "reasoning")
+                                    : new AguiEvent.TextMessageStart(
+                                            threadId, runId, part.id(), "assistant"));
                 if (part.text().length() > prefix.length())
                     events.add(
-                            new AguiEvent.TextMessageContent(
-                                    threadId,
-                                    runId,
-                                    part.id(),
-                                    part.text().substring(prefix.length())));
+                            reasoning
+                                    ? new AguiEvent.ReasoningMessageContent(
+                                            threadId,
+                                            runId,
+                                            part.id(),
+                                            part.text().substring(prefix.length()))
+                                    : new AguiEvent.TextMessageContent(
+                                            threadId,
+                                            runId,
+                                            part.id(),
+                                            part.text().substring(prefix.length())));
                 if (part.status().equals("completed")
                         && (old == null || !part.status().equals(old.status())))
-                    events.add(new AguiEvent.TextMessageEnd(threadId, runId, part.id()));
+                    events.add(
+                            reasoning
+                                    ? new AguiEvent.ReasoningMessageEnd(threadId, runId, part.id())
+                                    : new AguiEvent.TextMessageEnd(threadId, runId, part.id()));
             }
             if (snapshotPending) {
                 snapshotPending = false;

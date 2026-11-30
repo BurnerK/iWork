@@ -9,8 +9,8 @@ import java.util.function.Supplier;
 public interface TaskRunner {
     record ToolProgress(String id, String name, String materialLabel, String status) {}
 
-    interface TextDelta {
-        void accept(String replyId, String blockId, String delta);
+    interface ReplyDelta {
+        void accept(String replyId, String blockId, String kind, String delta);
     }
 
     record Input(
@@ -22,7 +22,7 @@ public interface TaskRunner {
             String outputMode,
             String instructions,
             String partialReply,
-            TextDelta replyDelta,
+            ReplyDelta replyDelta,
             Consumer<ToolProgress> toolProgress) {
         public <T> T observeTool(String name, String materialLabel, Supplier<T> execute) {
             String id = UUID.randomUUID().toString();

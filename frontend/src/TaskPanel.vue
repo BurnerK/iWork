@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import ReasoningPart from './ReasoningPart.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import DiagnosticsPanel from './DiagnosticsPanel.vue'
 import DocumentPanel from './DocumentPanel.vue'
@@ -601,7 +602,12 @@ onUnmounted(() => {
               </div>
               <template v-if="turn.parts?.length">
                 <template v-for="part in turn.parts" :key="part.id">
-                  <MarkdownContent :content="part.text" />
+                  <ReasoningPart
+                    v-if="part.kind === 'reasoning' && part.text"
+                    :text="part.text"
+                    :live="turn.task?.status === 'RUNNING'"
+                  />
+                  <MarkdownContent v-else-if="part.kind === 'text'" :content="part.text" />
                   <p v-if="part.truncated" class="hint">此段内容已截断</p>
                 </template>
               </template>

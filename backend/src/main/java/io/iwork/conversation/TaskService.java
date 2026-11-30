@@ -56,7 +56,7 @@ public class TaskService implements ApplicationRunner {
     record LiveUpdate(ReplyParts partsSnapshot, List<ToolProgress> tools) {}
 
     private static final class LiveReply {
-        private record Source(String replyId, String blockId) {}
+        private record Source(String replyId, String blockId, String kind) {}
 
         private final String taskId;
         private final List<ReplyParts.Part> parts = new ArrayList<>();
@@ -86,16 +86,20 @@ public class TaskService implements ApplicationRunner {
             return snapshot();
         }
 
-        synchronized void append(String id, String blockId, String delta) {
+        synchronized void append(String id, String blockId, String kind, String delta) {
             if (finished || delta.isEmpty()) return;
-            if (!Objects.equals(id, replyId)) {
-                replyId = id;
-                content.setLength(0);
+            if (kind.equals("text")) {
+                if (!Objects.equals(id, replyId)) {
+                    replyId = id;
+                    content.setLength(0);
+                }
+                int length =
+                        Math.min(
+                                delta.length(),
+                                MAX_REPLY_LENGTH - prefix.length() - content.length());
+                content.append(delta, 0, length);
             }
-            int length =
-                    Math.min(delta.length(), MAX_REPLY_LENGTH - prefix.length() - content.length());
-            content.append(delta, 0, length);
-            var key = new Source(id, blockId);
+            var key = new Source(id, blockId, kind);
             Integer position = positions.get(key);
             if (position == null) {
                 if (parts.size() >= 256) {
@@ -114,8 +118,7 @@ public class TaskService implements ApplicationRunner {
                 position = parts.size();
                 positions.put(key, position);
                 parts.add(
-                        new ReplyParts.Part(
-                                taskId + "-" + position, "text", "streaming", "", false));
+                        new ReplyParts.Part(taskId + "-" + position, kind, "streaming", "", false));
             }
             var part = parts.get(position);
             int keep =
@@ -153,7 +156,8 @@ public class TaskService implements ApplicationRunner {
         }
 
         synchronized ReplyParts terminal(String result) {
-            if (result != null && parts.isEmpty()) append("final", "text", result);
+            if (result != null && parts.stream().noneMatch(part -> part.kind().equals("text")))
+                append("final", "text", "text", result);
             closeLast(result == null ? "interrupted" : "completed");
             return new ReplyParts(taskId, ++revision, List.copyOf(parts));
         }

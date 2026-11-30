@@ -134,11 +134,11 @@ class TaskLifecycleTest {
                     queuedExecutions.add(input.message());
                 if (input.message().equals("hold")) Thread.sleep(30000);
                 if (agUiReply) {
-                    input.replyDelta().accept("first", "text", "第一段。");
+                    input.replyDelta().accept("first", "text", "text", "第一段。");
                     if (!releaseQueueGate.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS))
                         throw new IllegalStateException("Reply gate timed out");
                     input.replyDelta()
-                            .accept(detachedDocument ? "first" : "second", "text", "第二段。");
+                            .accept(detachedDocument ? "first" : "second", "text", "text", "第二段。");
                     if (detachedDocument) {
                         if (!finishAgUiDocument.tryAcquire(15, TimeUnit.SECONDS))
                             throw new IllegalStateException("Document gate timed out");

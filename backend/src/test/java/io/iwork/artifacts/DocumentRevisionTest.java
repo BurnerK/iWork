@@ -205,6 +205,14 @@ class DocumentRevisionTest {
                                                                 json.writeValueAsString(args)))));
                         finish = "tool_calls";
                     }
+                    if (user.equals("两轮思考夹具")) {
+                        if (prepared)
+                            assertThat(request.getBody())
+                                    .contains("\"reasoning_content\":\"核对要求\"");
+                        delta = new HashMap<>(delta);
+                        delta.put("reasoning_content", prepared ? "核对结果" : "核对要求");
+                        if (!prepared) delta.put("content", "准备写入。");
+                    }
                     var output =
                             reactor.core.publisher.Flux.just(
                                     json.writeValueAsString(
@@ -261,9 +269,9 @@ class DocumentRevisionTest {
                                                                 "name",
                                                                 "Fixture",
                                                                 "baseUrl",
-                                                                "https://models.example.test/v1",
+                                                                "https://api.deepseek.com/v1",
                                                                 "modelName",
-                                                                "writer",
+                                                                "deepseek-flash",
                                                                 "apiKey",
                                                                 "synthetic-model-secret-12",
                                                                 "inputPrice",
@@ -289,7 +297,18 @@ class DocumentRevisionTest {
                 true);
         admin.request("PUT", "/api/admin/users/" + uid + "/budget", "{\"limit\":\"5\"}", true);
         String first = conversation(admin);
-        await(admin, start(admin, first, model, null));
+        var firstRun = start(admin, first, model, null, "两轮思考夹具");
+        await(admin, firstRun);
+        var parts =
+                json.readTree(admin.request("GET", "/api/tasks/" + firstRun, null, false).body())
+                        .path("partsSnapshot")
+                        .path("parts");
+        assertThat(
+                        parts.valueStream()
+                                .filter(part -> !part.path("kind").asString().equals("tool"))
+                                .map(part -> part.path("text").asString())
+                                .toList())
+                .containsExactly("核对要求", "准备写入。", "核对结果", "文档已准备");
         var version =
                 json.readTree(
                                 admin.request(

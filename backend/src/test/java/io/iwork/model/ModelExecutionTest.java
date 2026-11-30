@@ -107,6 +107,8 @@ class ModelExecutionTest {
             new java.util.concurrent.atomic.AtomicInteger();
     static final reactor.core.publisher.Sinks.Many<String> storageStream =
             reactor.core.publisher.Sinks.many().unicast().onBackpressureBuffer();
+    static final reactor.core.publisher.Sinks.Empty<Void> displayGate =
+            reactor.core.publisher.Sinks.empty();
     static volatile java.util.concurrent.CountDownLatch auxiliaryGate =
             new java.util.concurrent.CountDownLatch(0);
     @org.springframework.beans.factory.annotation.Autowired io.iwork.model.ModelCallLedger ledger;
@@ -191,6 +193,29 @@ class ModelExecutionTest {
                             "{\"id\":\"provider-one\",\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"total_tokens\":120}}";
                     String end =
                             "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}";
+                    if (current.contains("display-fixture")) {
+                        var first =
+                                content.replace(
+                                        "\"content\":\"模型完成\"", "\"reasoning_content\":\"第一步\"");
+                        var second = first.replace("第一步", "核对");
+                        var encrypted =
+                                "{\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.encrypted\",\"data\":\"private-signature\"},{\"type\":\"reasoning.text\",\"text\":\"private-detail\"}],\"reasoning\":\"private-alias\"}}]}";
+                        return displayGate
+                                .asMono()
+                                .timeout(java.time.Duration.ofSeconds(10))
+                                .thenMany(
+                                        reactor.core.publisher.Flux.just(
+                                                first, second, encrypted, content, usage, end,
+                                                "[DONE]"));
+                    }
+                    if (current.contains("usage-fixture"))
+                        return reactor.core.publisher.Flux.just(
+                                content,
+                                usage.replace(
+                                        "\"total_tokens\":120",
+                                        "\"total_tokens\":120,\"completion_tokens_details\":{\"reasoning_tokens\":10}"),
+                                end,
+                                "[DONE]");
                     if (current.contains("storage"))
                         return reactor.core.publisher.Flux.just(
                                         content.replace(
@@ -628,7 +653,7 @@ class ModelExecutionTest {
                         "TEXT",
                         "",
                         "",
-                        (id, block, delta) -> {},
+                        (id, block, kind, delta) -> {},
                         progress -> {});
         var summaryMessage =
                 io.agentscope.core.message.Msg.builder()
@@ -775,6 +800,61 @@ class ModelExecutionTest {
         assertThat(lastProviderRequest).isEqualTo(rotatedRequest);
         assertThat(output.getAll())
                 .doesNotContain("synthetic-replacement-key", "synthetic-invalid-update");
+
+        configuration.put("baseUrl", "https://api.deepseek.com/v1");
+        configuration.put("modelName", "deepseek-flash");
+        assertThat(
+                        admin.request(
+                                        "PUT",
+                                        updatePath,
+                                        json.writeValueAsString(configuration),
+                                        true)
+                                .statusCode())
+                .isEqualTo(200);
+        var display = submit(admin, cid, modelId, "display-fixture");
+        var observation =
+                HttpRequest.newBuilder(
+                                URI.create(
+                                        "http://localhost:"
+                                                + port
+                                                + "/api/tasks/"
+                                                + display
+                                                + "/ag-ui"))
+                        .GET()
+                        .build();
+        try (var lines =
+                admin.client.send(observation, HttpResponse.BodyHandlers.ofLines()).body()) {
+            var stream =
+                    lines.peek(
+                                    line -> {
+                                        if (line.contains("iwork.parts_snapshot"))
+                                            displayGate.tryEmitEmpty();
+                                    })
+                            .collect(java.util.stream.Collectors.joining("\n"));
+            assertThat(stream)
+                    .contains(
+                            "REASONING_MESSAGE_START",
+                            "REASONING_MESSAGE_CONTENT",
+                            "REASONING_MESSAGE_END",
+                            "TEXT_MESSAGE_CONTENT",
+                            "RUN_FINISHED")
+                    .doesNotContain("private-signature", "private-alias", "private-detail");
+        }
+        awaitStatus(admin, display, "COMPLETED");
+        assertThat(admin.request("GET", "/api/tasks/" + display + "/ag-ui", null, false).body())
+                .contains("第一步核对", "reasoning", "模型完成")
+                .doesNotContain("private-signature", "private-alias", "private-detail");
+        assertThat(
+                        admin.request("GET", "/api/conversations/" + cid + "/messages", null, false)
+                                .body())
+                .doesNotContain("第一步核对", "private-signature", "private-alias", "private-detail");
+        for (String prompt : List.of("usage-fixture", "plain-fixture")) {
+            var plain = submit(admin, cid, modelId, prompt);
+            awaitStatus(admin, plain, "COMPLETED");
+            assertThat(admin.request("GET", "/api/tasks/" + plain + "/ag-ui", null, false).body())
+                    .contains("模型完成")
+                    .doesNotContain("reasoning");
+        }
     }
 
     String submit(Browser browser, String conversation, String model, String message)
