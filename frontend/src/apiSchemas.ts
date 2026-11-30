@@ -64,6 +64,7 @@ const message = z.object({
   taskId: text,
   role: text,
   content: text,
+  partsSnapshot: replyPartsSnapshot.nullish(),
   publishedVersion: publishedVersion.nullable().optional(),
 })
 const budget = z.object({

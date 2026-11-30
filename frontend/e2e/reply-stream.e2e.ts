@@ -23,6 +23,7 @@ for (const width of [390, 1280]) {
       } as unknown as typeof EventSource
     })
     let completed = false
+    let olderPage = false
     const paragraphs = Array.from({ length: 36 }, (_, i) => `段落 ${i + 1}`).join('\n\n')
     const intro = '我先核对资料。'
     const tools = ['COMPLETED', 'FAILED'].map((status, index) => ({
@@ -33,6 +34,34 @@ for (const width of [390, 1280]) {
       status,
     }))
     const final = `## 本次回复\n\n${paragraphs}\n\n已保存正文`
+    const snapshot = {
+      taskId: 'running',
+      revision: 5,
+      parts: [
+        {
+          id: 'one',
+          kind: 'text',
+          status: 'completed',
+          text: intro,
+          truncated: false,
+        },
+        ...tools.map((tool) => ({
+          id: tool.id,
+          kind: 'tool',
+          tool,
+          text: '',
+          status: 'completed',
+          truncated: false,
+        })),
+        {
+          id: 'two',
+          kind: 'text',
+          status: 'completed',
+          text: final,
+          truncated: false,
+        },
+      ],
+    }
     await page.route('**/api/**', async (route) => {
       const { pathname, searchParams } = new URL(route.request().url())
       let data: unknown = { items: [], hasMore: false }
@@ -49,44 +78,17 @@ for (const width of [390, 1280]) {
       if (pathname.endsWith('/first/tasks'))
         data = {
           ...emptyTaskPage,
-          items: [
-            {
-              id: 'running',
-              requestId: 'request',
-              partsSnapshot: completed
-                ? {
-                    taskId: 'running',
-                    revision: 5,
-                    parts: [
-                      {
-                        id: 'one',
-                        kind: 'text',
-                        status: 'completed',
-                        text: intro,
-                        truncated: false,
-                      },
-                      ...tools.map((tool) => ({
-                        id: tool.id,
-                        kind: 'tool',
-                        tool,
-                        text: '',
-                        status: 'completed',
-                        truncated: false,
-                      })),
-                      {
-                        id: 'two',
-                        kind: 'text',
-                        status: 'completed',
-                        text: final,
-                        truncated: false,
-                      },
-                    ],
-                  }
-                : null,
-              status: completed ? 'COMPLETED' : 'RUNNING',
-              executionState: completed ? 'STOPPED' : 'RUNNING',
-            },
-          ],
+          items: olderPage
+            ? []
+            : [
+                {
+                  id: 'running',
+                  requestId: 'request',
+                  partsSnapshot: completed ? snapshot : null,
+                  status: completed ? 'COMPLETED' : 'RUNNING',
+                  executionState: completed ? 'STOPPED' : 'RUNNING',
+                },
+              ],
           hasMore: false,
         }
       if (pathname.endsWith('/first/messages')) {
@@ -95,7 +97,17 @@ for (const width of [390, 1280]) {
           items: [
             { id: 1, taskId: 'earlier', role: 'assistant', content: '## 先前回复' },
             { id: 2, taskId: 'running', role: 'user', content: '请分析这件事' },
-            ...(completed ? [{ id: 3, taskId: 'running', role: 'assistant', content: final }] : []),
+            ...(completed
+              ? [
+                  {
+                    id: 3,
+                    taskId: 'running',
+                    role: 'assistant',
+                    content: final,
+                    partsSnapshot: snapshot,
+                  },
+                ]
+              : []),
           ].filter((item) => item.id > after),
           hasMore: false,
         }
@@ -172,6 +184,7 @@ for (const width of [390, 1280]) {
     )
     await expect(page.getByText('已完成', { exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: '本次回复' })).toHaveCount(1)
+    olderPage = true
     await page.reload()
     const turn = page.locator('.task-turn').filter({ hasText: intro })
     await expect(turn.locator('p').first()).toContainText('请分析这件事')
