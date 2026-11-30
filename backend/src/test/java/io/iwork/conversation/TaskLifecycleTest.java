@@ -55,6 +55,11 @@ class TaskLifecycleTest {
     @org.springframework.beans.factory.annotation.Autowired
     org.springframework.jdbc.core.JdbcTemplate db;
 
+    @org.springframework.beans.factory.annotation.Autowired TaskService tasks;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    org.springframework.transaction.support.TransactionTemplate transactions;
+
     @LocalServerPort int port;
     final ObjectMapper json = new ObjectMapper();
 
@@ -111,6 +116,10 @@ class TaskLifecycleTest {
     static final java.util.concurrent.BlockingQueue<String> queuedExecutions =
             new java.util.concurrent.LinkedBlockingQueue<>();
 
+    static final Semaphore checkpointReady = new Semaphore(0);
+    static final java.util.concurrent.CountDownLatch lateWriter =
+            new java.util.concurrent.CountDownLatch(1);
+    static final Semaphore resumeAfterRestart = new Semaphore(0);
     static final Semaphore finishAgUiDocument = new Semaphore(0);
     static final AtomicInteger agUiDocumentExecutions = new AtomicInteger();
 
@@ -133,6 +142,17 @@ class TaskLifecycleTest {
                         .contains(input.message().stripLeading()))
                     queuedExecutions.add(input.message());
                 if (input.message().equals("hold")) Thread.sleep(30000);
+                if (input.message().equals("restart checkpoint")) {
+                    input.replyDelta().accept("reply", "a", "保留");
+                    input.replyDelta().accept("reply", "a", "尾部");
+                    checkpointReady.release();
+                    if (!resumeAfterRestart.tryAcquire(10, TimeUnit.SECONDS))
+                        throw new IllegalStateException();
+                    lateWriter.countDown();
+                    for (String block : List.of("b", "c", "d"))
+                        input.replyDelta().accept("reply", block, "迟到");
+                    return "迟到";
+                }
                 if (agUiReply) {
                     input.replyDelta().accept("first", "text", "第一段。");
                     if (!releaseQueueGate.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS))
@@ -439,8 +459,50 @@ class TaskLifecycleTest {
 
         verifyQueueLimits(ordinary, userId, modelId);
         verifyFollowUpQueue(cid, cid2, modelId, materialId, uid);
-        verifyAgUi(admin, modelId, materialId);
+        verifyAgUi(admin, ordinary, modelId, materialId);
         verifyDetachedAgUiDocument(admin, modelId);
+
+        String restartConversation =
+                json.readTree(admin.request("POST", "/api/conversations", "{}", true).body())
+                        .path("id")
+                        .asString();
+        var restarting =
+                admin.submitRun(
+                        restartConversation,
+                        json.writeValueAsString(
+                                Map.of(
+                                        "requestId",
+                                        "restart-checkpoint",
+                                        "modelId",
+                                        modelId,
+                                        "message",
+                                        "restart checkpoint")));
+        assertThat(restarting.statusCode()).as(restarting.body()).isEqualTo(200);
+        var restartingId = json.readTree(restarting.body()).path("id").asString();
+        assertThat(checkpointReady.tryAcquire(10, TimeUnit.SECONDS)).isTrue();
+        org.awaitility.Awaitility.await()
+                .atMost(java.time.Duration.ofSeconds(5))
+                .until(
+                        () ->
+                                admin.request("GET", "/api/tasks/" + restartingId, null, false)
+                                        .body()
+                                        .contains("保留尾部"));
+        transactions.executeWithoutResult(
+                status -> {
+                    tasks.recoverInterruptedTasks();
+                    resumeAfterRestart.release();
+                    try {
+                        assertThat(lateWriter.await(5, TimeUnit.SECONDS)).isTrue();
+                    } catch (InterruptedException interrupted) {
+                        throw new AssertionError(interrupted);
+                    }
+                });
+        awaitTask(admin, restartingId, "executionState", "STOPPED");
+        var interrupted =
+                admin.request("GET", "/api/tasks/" + restartingId + "/ag-ui", null, false);
+        assertThat(interrupted.body())
+                .contains("INTERRUPTED", "interrupted", "保留尾部")
+                .doesNotContain("迟到");
 
         var storageFailure =
                 admin.submitRun(
@@ -463,7 +525,8 @@ class TaskLifecycleTest {
         awaitTask(admin, storageId, "status", "FAILED");
     }
 
-    private void verifyAgUi(Browser admin, String modelId, String materialId) throws Exception {
+    private void verifyAgUi(Browser admin, Browser outsider, String modelId, String materialId)
+            throws Exception {
         var cid =
                 json.readTree(admin.request("POST", "/api/conversations", "{}", true).body())
                         .get("id")
@@ -487,6 +550,13 @@ class TaskLifecycleTest {
             assertThat(events.next()).contains("TEXT_MESSAGE_START");
             assertThat(events.next()).contains("TEXT_MESSAGE_CONTENT", "第一段。");
             try {
+                assertThat(admin.request("GET", "/api/tasks/" + taskId, null, false).body())
+                        .contains("第一段。");
+                var denied =
+                        outsider.request("GET", "/api/tasks/" + taskId + "/ag-ui", null, false);
+                assertThat(denied.statusCode()).isEqualTo(404);
+                assertThat(denied.body())
+                        .doesNotContain("第一段。", "iwork.parts_snapshot", "TEXT_MESSAGE_CONTENT");
                 var observer = openAgUi(admin, "/api/tasks/" + taskId + "/ag-ui", null);
                 assertThat(observer.statusCode()).isEqualTo(200);
                 try (var observed = observer.body()) {
