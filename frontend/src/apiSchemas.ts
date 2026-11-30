@@ -22,6 +22,7 @@ export const toolProgress = z.object({
   id: text,
   name: z.enum(['read_task_material', 'prepare_document', 'read_document_version']),
   materialLabel: nullableText.optional(),
+  summary: nullableText.optional(),
   status: z.enum(['RUNNING', 'COMPLETED', 'FAILED']),
 })
 export type ToolProgress = z.infer<typeof toolProgress>
@@ -31,7 +32,8 @@ export const replyPartsSnapshot = z.object({
   parts: z.array(
     z.object({
       id: text,
-      kind: z.enum(['text', 'reasoning']),
+      kind: z.enum(['text', 'reasoning', 'tool']),
+      tool: toolProgress.nullish(),
       status: z.enum(['streaming', 'completed', 'interrupted']),
       text,
       truncated: flag,

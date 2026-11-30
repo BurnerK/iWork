@@ -53,8 +53,6 @@ public class TaskService implements ApplicationRunner {
     private final ConcurrentMap<String, LiveReply> liveReplies = new ConcurrentHashMap<>();
     private volatile boolean stopping;
 
-    record LiveUpdate(ReplyParts partsSnapshot, List<ToolProgress> tools) {}
-
     private static final class LiveReply {
         private record Source(String replyId, String blockId, String kind) {}
 
@@ -64,10 +62,10 @@ public class TaskService implements ApplicationRunner {
         private int total;
         private long revision;
         // 每次推送都带完整正文，晚订阅或错过中间更新的客户端也能恢复当前回复。
-        private final Sinks.Many<LiveUpdate> updates = Sinks.many().replay().latest();
+        private final Sinks.Many<ReplyParts> updates = Sinks.many().replay().latest();
         private final String prefix;
         private final StringBuilder content = new StringBuilder();
-        private List<ToolProgress> tools = List.of();
+        private final Map<String, Integer> toolPositions = new HashMap<>();
         private String replyId;
         private boolean finished;
 
@@ -102,18 +100,7 @@ public class TaskService implements ApplicationRunner {
             var key = new Source(id, blockId, kind);
             Integer position = positions.get(key);
             if (position == null) {
-                if (parts.size() >= 256) {
-                    var last = parts.getLast();
-                    if (!last.truncated()) {
-                        parts.set(
-                                parts.size() - 1,
-                                new ReplyParts.Part(
-                                        last.id(), last.kind(), last.status(), last.text(), true));
-                        revision++;
-                        emit();
-                    }
-                    return;
-                }
+                if (atCapacity()) return;
                 closeLast("completed");
                 position = parts.size();
                 positions.put(key, position);
@@ -144,14 +131,42 @@ public class TaskService implements ApplicationRunner {
 
         synchronized void tool(ToolProgress progress) {
             if (finished) return;
-            var next = new ArrayList<>(tools);
-            next.add(progress);
-            tools = List.copyOf(next);
+            Integer position = toolPositions.get(progress.id());
+            if (position == null) {
+                if (atCapacity()) return;
+                closeLast("completed");
+                position = parts.size();
+                toolPositions.put(progress.id(), position);
+            }
+            var part =
+                    new ReplyParts.Part(
+                            progress.id(),
+                            "tool",
+                            progress.status().equals("RUNNING") ? "streaming" : "completed",
+                            "",
+                            position < parts.size() && parts.get(position).truncated(),
+                            progress);
+            if (position == parts.size()) parts.add(part);
+            else parts.set(position, part);
+            revision++;
             emit();
         }
 
+        private boolean atCapacity() {
+            if (parts.size() < 256) return false;
+            var last = parts.getLast();
+            if (!last.truncated()) {
+                parts.set(parts.size() - 1, last.withTruncation());
+                revision++;
+                emit();
+            }
+            return true;
+        }
+
         private void closeLast(String status) {
-            if (!parts.isEmpty() && parts.getLast().status().equals("streaming"))
+            if (!parts.isEmpty()
+                    && parts.getLast().tool() == null
+                    && parts.getLast().status().equals("streaming"))
                 parts.set(parts.size() - 1, parts.getLast().withStatus(status));
         }
 
@@ -159,12 +174,16 @@ public class TaskService implements ApplicationRunner {
             if (result != null && parts.stream().noneMatch(part -> part.kind().equals("text")))
                 append("final", "text", "text", result);
             closeLast(result == null ? "interrupted" : "completed");
+            parts.replaceAll(
+                    part ->
+                            part.status().equals("streaming")
+                                    ? part.withStatus("interrupted")
+                                    : part);
             return new ReplyParts(taskId, ++revision, List.copyOf(parts));
         }
 
         private void emit() {
-            updates.tryEmitNext(
-                    new LiveUpdate(new ReplyParts(taskId, revision, List.copyOf(parts)), tools));
+            updates.tryEmitNext(new ReplyParts(taskId, revision, List.copyOf(parts)));
         }
 
         synchronized void unseal() {
@@ -206,7 +225,7 @@ public class TaskService implements ApplicationRunner {
                 .orElse("");
     }
 
-    Flux<LiveUpdate> liveUpdates(Caller caller, Task task) {
+    Flux<ReplyParts> liveUpdates(Caller caller, Task task) {
         var live = liveReplies.get(task.id());
         if (!task.status().equals("RUNNING") || live == null) return Flux.empty();
         return live.updates

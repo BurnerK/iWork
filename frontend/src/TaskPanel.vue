@@ -188,23 +188,26 @@ const labels: Record<string, string> = {
 }
 function toolLabel(tool: ToolProgress, taskStatus: string) {
   const status = tool.status === 'RUNNING' && taskStatus !== 'RUNNING' ? 'STOPPED' : tool.status
+  const summary = tool.summary && tool.status === 'COMPLETED' ? ` · ${tool.summary}` : ''
   if (tool.name === 'prepare_document') {
-    return {
-      RUNNING: '正在准备文档正文',
-      COMPLETED: '文档正文已准备',
-      FAILED: '文档正文准备失败',
-      STOPPED: '文档正文准备已中止',
-    }[status]
+    return (
+      {
+        RUNNING: '正在准备文档正文',
+        COMPLETED: '文档正文已准备',
+        FAILED: '文档正文准备失败',
+        STOPPED: '文档正文准备已中止',
+      }[status] + summary
+    )
   }
   const source =
-    tool.name === 'read_document_version' ? '来源文档版本' : tool.materialLabel || '资料'
+    tool.materialLabel || (tool.name === 'read_document_version' ? '来源文档版本' : '资料')
   const action = {
     RUNNING: '正在读取',
     COMPLETED: '读取完成',
     FAILED: '读取失败',
     STOPPED: '读取已中止',
   }[status]
-  return `${source} · ${action}`
+  return `${source} · ${action}${summary}`
 }
 const replyId = (task: Task) => task.replyTaskId ?? task.id
 const latestPrompt = computed(() => messages.value.filter((item) => item.role === 'user').at(-1))
@@ -596,7 +599,11 @@ onUnmounted(() => {
                 {{ labels.RUNNING }}
               </p>
               <div v-if="turn.task" aria-live="polite">
-                <ul v-if="turn.tools?.length" class="tool-progress" aria-label="工具进度">
+                <ul
+                  v-if="turn.tools?.length && !turn.parts"
+                  class="tool-progress"
+                  aria-label="工具进度"
+                >
                   <li v-for="tool in turn.tools" :key="tool.id">
                     {{ toolLabel(tool, turn.task.status) }}
                   </li>
@@ -610,6 +617,9 @@ onUnmounted(() => {
                     :live="turn.task?.status === 'RUNNING'"
                   />
                   <MarkdownContent v-else-if="part.kind === 'text'" :content="part.text" />
+                  <p v-else-if="part.tool" class="tool-card" aria-live="polite">
+                    {{ toolLabel(part.tool, turn.task?.status ?? '') }}
+                  </p>
                   <p v-if="part.truncated" class="hint">此段内容已截断</p>
                 </template>
               </template>

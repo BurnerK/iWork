@@ -3111,6 +3111,8 @@ components:
           type: string
         text:
           type: string
+        tool:
+          $ref: "#/components/schemas/io.iwork.conversation.TaskRunner.ToolProgress"
         truncated:
           type: boolean
     io.iwork.conversation.TaskRunner.ToolProgress:
@@ -3123,6 +3125,8 @@ components:
         name:
           type: string
         status:
+          type: string
+        summary:
           type: string
     io.iwork.conversation.TaskService.Message:
       type: object

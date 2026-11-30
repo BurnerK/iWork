@@ -152,17 +152,7 @@ class TaskController {
                                     || current.status().equals("QUEUED")) {
                                 return state.concatWith(
                                         tasks.liveUpdates(caller, current)
-                                                .concatMapIterable(
-                                                        update -> {
-                                                            var events =
-                                                                    new ArrayList<>(
-                                                                            reply.update(
-                                                                                    update
-                                                                                            .partsSnapshot()));
-                                                            events.addAll(
-                                                                    reply.tools(update.tools()));
-                                                            return events;
-                                                        }));
+                                                .concatMapIterable(reply::update));
                             }
                             reply.finished = true;
                             return state.concatWith(
@@ -173,7 +163,10 @@ class TaskController {
                                                             : reply.update(
                                                                     current.partsSnapshot())))
                                     .concatWith(
-                                            Flux.fromIterable(reply.tools(current.toolProgress())))
+                                            current.partsSnapshot() == null
+                                                    ? Flux.fromIterable(
+                                                            reply.tools(current.toolProgress()))
+                                                    : Flux.empty())
                                     .concatWith(
                                             Flux.fromIterable(
                                                     reply.finish(
@@ -211,6 +204,14 @@ class TaskController {
             for (int index = 0; !snapshotPending && index < next.parts().size(); index++) {
                 var part = next.parts().get(index);
                 var old = index < before.size() ? before.get(index) : null;
+                if (part.tool() != null
+                        && !part.truncated()
+                        && !part.status().equals("interrupted")) {
+                    if (!part.equals(old))
+                        events.add(
+                                new AguiEvent.Custom(threadId, runId, "iwork.tool", part.tool()));
+                    continue;
+                }
                 var prefix = old == null ? "" : old.text();
                 if (part.truncated() && (old == null || !old.truncated())
                         || part.status().equals("interrupted")

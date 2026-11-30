@@ -609,10 +609,10 @@ class MaterialParsingTest {
                 while (events.hasNext()) {
                     var event = events.next();
                     documentEvents.add(event);
-                    if (event.path("name").asString().equals("iwork.tool")) {
-                        assertThat(event.path("value").path("status").asString())
-                                .isEqualTo("RUNNING");
-                        assertThat(event.path("value").path("materialLabel").asString())
+                    var read = toolValues(event).findFirst();
+                    if (read.isPresent()) {
+                        assertThat(read.get().path("status").asString()).isEqualTo("RUNNING");
+                        assertThat(read.get().path("materialLabel").asString())
                                 .isEqualTo("source.md");
                         assertThat(
                                         json.readTree(
@@ -820,7 +820,7 @@ class MaterialParsingTest {
                     .contains("document_storage_unavailable");
             try (var stream = agUiEvents(admin, storage)) {
                 var events = stream.toList();
-                assertToolEvents(events, "prepare_document", null, "RUNNING", "COMPLETED");
+                assertToolEvents(events, "prepare_document", null, "COMPLETED");
                 assertThat(events.getLast().path("type").asString()).isEqualTo("RUN_ERROR");
                 assertThat(events.getLast().path("code").asString())
                         .isEqualTo("document_storage_unavailable");
@@ -889,8 +889,7 @@ class MaterialParsingTest {
         var failed = task(admin, model, List.of(invalid, material), "请解析资料");
         try (var stream = agUiEvents(admin, failed)) {
             var events = stream.toList();
-            assertToolEvents(
-                    events, "read_task_material", "source.md（第 1 份资料）", "RUNNING", "FAILED");
+            assertToolEvents(events, "read_task_material", "source.md（第 1 份资料）", "FAILED");
             assertThat(events.getLast().path("type").asString()).isEqualTo("RUN_FINISHED");
             assertThat(events.getLast().hasNonNull("result")).isFalse();
         }
@@ -984,6 +983,17 @@ class MaterialParsingTest {
                 .isEqualTo(404);
     }
 
+    private java.util.stream.Stream<tools.jackson.databind.JsonNode> toolValues(
+            tools.jackson.databind.JsonNode event) {
+        if (event.path("name").asString().equals("iwork.tool"))
+            return java.util.stream.Stream.of(event.path("value"));
+        return event.path("value")
+                .path("parts")
+                .valueStream()
+                .filter(part -> part.path("kind").asString().equals("tool"))
+                .map(part -> part.path("tool"));
+    }
+
     private void assertToolEvents(
             List<tools.jackson.databind.JsonNode> events,
             String name,
@@ -991,8 +1001,7 @@ class MaterialParsingTest {
             String... statuses) {
         var calls =
                 events.stream()
-                        .filter(event -> event.path("name").asString().equals("iwork.tool"))
-                        .map(event -> event.path("value"))
+                        .flatMap(this::toolValues)
                         .filter(value -> value.path("name").asString().equals(name))
                         .toList();
         assertThat(calls)
