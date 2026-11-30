@@ -118,6 +118,7 @@ it('lets administrators save a masked provider API key', async () => {
   await panel.get('#model-name').setValue('写作')
   await panel.get('#model-url').setValue('https://models.example.test/v1')
   await panel.get('#model-upstream').setValue('writer')
+  await panel.get('#public-reasoning').setValue('SUMMARY')
   await panel.get('#model-window').setValue(131072)
   expect(panel.get('#model-credential').attributes('type')).toBe('password')
   expect(panel.get('#model-credential').attributes('required')).toBeDefined()
@@ -132,6 +133,10 @@ it('lets administrators save a masked provider API key', async () => {
     })
   )
   expect(panel.find('input[type="password"]').exists()).toBe(false)
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/admin/models',
+    expect.objectContaining({ body: expect.stringContaining('"publicReasoning":"SUMMARY"') })
+  )
   expect(panel.text()).toContain('模型已保存')
 })
 it('clears the previous user details when paging the user selector', async () => {

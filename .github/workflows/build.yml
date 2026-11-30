@@ -38,7 +38,12 @@ jobs:
             "mcr.microsoft.com/playwright:v${playwright_version}-noble" \
             npm --prefix frontend run test:e2e
       - run: backend/mvnw -B -f backend/pom.xml spotless:check
+      - name: Install Chromium for the backend workbench test
+        working-directory: frontend
+        run: npm exec -- playwright install --with-deps --only-shell chromium
       - run: python3 scripts/verify-backend.py
+        env:
+          IWORK_TEST_WORKBENCH: 'true'
       - run: python3 scripts/verify-compose.py
       - uses: actions/upload-artifact@v4
         if: always()

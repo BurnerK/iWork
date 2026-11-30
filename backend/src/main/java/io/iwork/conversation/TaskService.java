@@ -19,6 +19,8 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
@@ -176,20 +178,27 @@ public class TaskService implements ApplicationRunner {
         synchronized ReplyParts terminal(String result) {
             if (result != null && parts.stream().noneMatch(part -> part.kind().equals("text")))
                 append("final", "text", "text", result);
-            closeLast(result == null ? "interrupted" : "completed");
-            parts.replaceAll(
-                    part ->
-                            part.status().equals("streaming")
-                                    ? part.withStatus("interrupted")
-                                    : part);
-            return new ReplyParts(taskId, ++revision, List.copyOf(parts));
+            var closed = new ArrayList<>(parts);
+            for (int i = 0; i < closed.size(); i++) {
+                var part = closed.get(i);
+                if (part.status().equals("streaming"))
+                    closed.set(
+                            i,
+                            part.withStatus(
+                                    result != null && part.tool() == null
+                                            ? "completed"
+                                            : "interrupted"));
+            }
+            return new ReplyParts(taskId, revision + 1, closed);
         }
 
         private void emit() {
             updates.tryEmitNext(new ReplyParts(taskId, revision, List.copyOf(parts)));
         }
 
-        synchronized ReplyParts checkpoint(boolean boundary) {
+        record Checkpoint(ReplyParts parts, String reply) {}
+
+        synchronized Checkpoint checkpoint(boolean boundary) {
             long now = System.nanoTime();
             if (finished
                     || revision == checkpointRevision
@@ -199,7 +208,7 @@ public class TaskService implements ApplicationRunner {
                 return null;
             checkpointTime = now;
             checkpointParts = parts.size();
-            return new ReplyParts(taskId, revision, List.copyOf(parts));
+            return new Checkpoint(new ReplyParts(taskId, revision, List.copyOf(parts)), snapshot());
         }
 
         synchronized void checkpointSaved(long saved) {
@@ -278,19 +287,29 @@ public class TaskService implements ApplicationRunner {
     private void saveCheckpoint(LiveReply live, boolean boundary) {
         var snapshot = live.checkpoint(boundary);
         if (snapshot == null) return;
-        saveParts(snapshot, true);
-        live.checkpointSaved(snapshot.revision());
+        var parts = snapshot.parts();
+        db.update(
+                "UPDATE tasks SET parts_snapshot=?,parts_revision=?,checkpoint_reply=? WHERE id=? AND parts_revision<? AND status='RUNNING'",
+                json.writeValueAsString(parts),
+                parts.revision(),
+                snapshot.reply(),
+                parts.taskId(),
+                parts.revision());
+        live.checkpointSaved(parts.revision());
     }
 
     private void recordTool(String taskId, LiveReply live, ToolProgress progress) {
-        if (db.update(
-                        "UPDATE tasks SET tool_progress=JSON_ARRAY_APPEND(COALESCE(tool_progress, JSON_ARRAY()), '$', CAST(? AS JSON)) WHERE id=? AND status='RUNNING'",
-                        json.writeValueAsString(progress),
-                        taskId)
-                > 0) {
-            live.tool(progress);
-            saveCheckpoint(live, true);
-        }
+        tx.executeWithoutResult(
+                status -> {
+                    if (db.update(
+                                    "UPDATE tasks SET tool_progress=JSON_ARRAY_APPEND(COALESCE(tool_progress, JSON_ARRAY()), '$', CAST(? AS JSON)) WHERE id=? AND status='RUNNING'",
+                                    json.writeValueAsString(progress),
+                                    taskId)
+                            > 0) {
+                        live.tool(progress);
+                        saveCheckpoint(live, true);
+                    }
+                });
     }
 
     private ReplyParts readParts(String stored) {
@@ -367,7 +386,7 @@ public class TaskService implements ApplicationRunner {
             PublishedVersion publishedVersion,
             ReplyParts partsSnapshot) {}
 
-    private record StoredMessage(Message message, String replyTaskId, boolean continued) {}
+    private record StoredMessage(Message message, String replyTaskId, boolean historyNeeded) {}
 
     public record Page<T>(List<T> items, boolean hasMore) {}
 
@@ -471,17 +490,25 @@ public class TaskService implements ApplicationRunner {
                                                                 ? part.withStatus("interrupted")
                                                                 : part)
                                         .toList();
-                        saveParts(
-                                new ReplyParts(snapshot.taskId(), snapshot.revision() + 1, parts),
-                                false);
-                        String text =
-                                parts.stream()
-                                        .filter(part -> part.kind().equals("text"))
-                                        .map(ReplyParts.Part::text)
-                                        .collect(java.util.stream.Collectors.joining());
+                        String saved =
+                                db.queryForObject(
+                                        "SELECT checkpoint_reply FROM tasks WHERE id=?",
+                                        String.class,
+                                        task.id());
                         String prefix =
                                 task.replyTaskId().equals(task.id()) ? "" : savedReply(task);
-                        saveReply(task.id(), task.conversationId(), prefix + text);
+                        if (saved == null) {
+                            saved =
+                                    prefix
+                                            + parts.stream()
+                                                    .filter(part -> part.kind().equals("text"))
+                                                    .map(ReplyParts.Part::text)
+                                                    .collect(java.util.stream.Collectors.joining());
+                        }
+                        saveParts(
+                                new ReplyParts(snapshot.taskId(), snapshot.revision() + 1, parts));
+                        if (!saved.equals(prefix))
+                            saveReply(task.id(), task.conversationId(), saved);
                     }
                     db.update(
                             "UPDATE tasks SET status='INTERRUPTED',execution_state='UNKNOWN',error_code='process_restarted',updated_at=CURRENT_TIMESTAMP(6) WHERE status='RUNNING'");
@@ -757,7 +784,7 @@ public class TaskService implements ApplicationRunner {
                                CASE WHEN m.role='assistant' OR NOT EXISTS
                                      (SELECT 1 FROM messages a WHERE a.task_id=t.id AND a.role='assistant')
                                     THEN t.parts_snapshot END AS parts_snapshot,
-                               EXISTS (SELECT 1 FROM tasks n WHERE n.continued_from_id=COALESCE(t.reply_task_id,t.id)) AS continued
+                               EXISTS (SELECT 1 FROM tasks n WHERE n.continued_from_id=COALESCE(t.reply_task_id,t.id)) OR (t.parts_snapshot IS NULL AND t.tool_progress IS NOT NULL) AS history_needed
                         FROM messages m JOIN tasks t ON t.id=m.task_id
                         WHERE m.conversation_id=? AND m.id>? AND (
                             m.role='user' OR NOT EXISTS (
@@ -777,7 +804,7 @@ public class TaskService implements ApplicationRunner {
                                                 null,
                                                 readParts(r.getString("parts_snapshot"))),
                                         r.getString("reply_task_id"),
-                                        r.getBoolean("continued")),
+                                        r.getBoolean("history_needed")),
                         conversationId,
                         after);
         var page = rows.stream().limit(100).toList();
@@ -785,7 +812,7 @@ public class TaskService implements ApplicationRunner {
                 replyHistory(
                         conversationId,
                         page.stream()
-                                .filter(StoredMessage::continued)
+                                .filter(StoredMessage::historyNeeded)
                                 .map(StoredMessage::replyTaskId)
                                 .distinct()
                                 .toList(),
@@ -1178,7 +1205,8 @@ public class TaskService implements ApplicationRunner {
                                                         stopping ? "process_restarted" : errorCode,
                                                         input.taskId())
                                                 > 0) {
-                                            savePartial(input.taskId(), input.conversationId());
+                                            savePartial(
+                                                    input.taskId(), input.conversationId(), true);
                                             pauseQueue(input.conversationId());
                                         }
                                     }));
@@ -1202,27 +1230,26 @@ public class TaskService implements ApplicationRunner {
         }
     }
 
-    private void savePartial(String taskId, String conversationId) {
+    private void savePartial(String taskId, String conversationId, boolean saveMessage) {
         var live = liveReplies.get(taskId);
         if (live == null) return;
         // 保存部分回复时先冻结正文。如果事务回滚，任务还在运行，需要继续接收增量。
         String snapshot = live.seal();
-        org.springframework.transaction.support.TransactionSynchronizationManager
-                .registerSynchronization(
-                        new org.springframework.transaction.support.TransactionSynchronization() {
-                            @Override
-                            public void afterCompletion(int status) {
-                                if (status == STATUS_ROLLED_BACK) live.unseal();
-                            }
-                        });
-        saveParts(live.terminal(null), false);
-        if (!snapshot.equals(live.prefix)) saveReply(taskId, conversationId, snapshot);
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        if (status == STATUS_ROLLED_BACK) live.unseal();
+                    }
+                });
+        saveParts(live.terminal(null));
+        if (saveMessage && !snapshot.equals(live.prefix))
+            saveReply(taskId, conversationId, snapshot);
     }
 
-    private void saveParts(ReplyParts snapshot, boolean runningOnly) {
+    private void saveParts(ReplyParts snapshot) {
         db.update(
-                "UPDATE tasks SET parts_snapshot=?,parts_revision=? WHERE id=? AND parts_revision<?"
-                        + (runningOnly ? " AND status='RUNNING'" : ""),
+                "UPDATE tasks SET parts_snapshot=?,parts_revision=?,checkpoint_reply=NULL WHERE id=? AND parts_revision<?",
                 json.writeValueAsString(snapshot),
                 snapshot.revision(),
                 snapshot.taskId(),
@@ -1252,7 +1279,7 @@ public class TaskService implements ApplicationRunner {
                     if (!current.status().equals("RUNNING")) return;
                     if (draft != null) documents.publish(input, draft);
                     var live = liveReplies.get(input.taskId());
-                    if (live != null) saveParts(live.terminal(reply), false);
+                    if (live != null) saveParts(live.terminal(reply));
                     saveReply(input.taskId(), input.conversationId(), input.partialReply() + reply);
                     db.update(
                             "UPDATE tasks SET status='COMPLETED',updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",
@@ -1317,31 +1344,33 @@ public class TaskService implements ApplicationRunner {
     }
 
     private Task stop(Caller caller, String id, String state, boolean pausePending) {
-        boolean[] changed = {false};
-        var stopped =
-                tx.execute(
-                        status -> {
-                            identity.verify(caller, true);
-                            var task = get(caller, id);
-                            conversation(caller, task.conversationId(), true);
-                            changed[0] =
-                                    db.update(
-                                                    "UPDATE tasks SET status=?,execution_state='STOP_REQUESTED',updated_at=CURRENT_TIMESTAMP(6) WHERE id=? AND owner_id=? AND status='RUNNING'",
-                                                    state,
-                                                    id,
-                                                    caller.id())
-                                            > 0;
-                            if (changed[0] && state.equals("PAUSED"))
-                                savePartial(id, task.conversationId());
-                            if (changed[0] || pausePending) pauseQueue(task.conversationId());
-                            return query("id=? FOR UPDATE", id).getFirst();
-                        });
-        if (changed[0]) {
-            finishReply(id);
-            var worker = workers.get(id);
-            if (worker != null) worker.interrupt();
-        }
-        return stopped;
+        return tx.execute(
+                status -> {
+                    identity.verify(caller, true);
+                    var task = get(caller, id);
+                    conversation(caller, task.conversationId(), true);
+                    boolean changed =
+                            db.update(
+                                            "UPDATE tasks SET status=?,execution_state='STOP_REQUESTED',updated_at=CURRENT_TIMESTAMP(6) WHERE id=? AND owner_id=? AND status='RUNNING'",
+                                            state,
+                                            id,
+                                            caller.id())
+                                    > 0;
+                    if (changed) {
+                        savePartial(id, task.conversationId(), state.equals("PAUSED"));
+                        TransactionSynchronizationManager.registerSynchronization(
+                                new TransactionSynchronization() {
+                                    @Override
+                                    public void afterCommit() {
+                                        finishReply(id);
+                                        var worker = workers.get(id);
+                                        if (worker != null) worker.interrupt();
+                                    }
+                                });
+                    }
+                    if (changed || pausePending) pauseQueue(task.conversationId());
+                    return query("id=? FOR UPDATE", id).getFirst();
+                });
     }
 
     public Task continueReply(Caller caller, String sourceId) {

@@ -609,9 +609,18 @@ onUnmounted(() => {
               <p v-if="turn.task?.status === 'RUNNING'" class="hint" role="status">
                 {{ labels.RUNNING }}
               </p>
-              <div v-if="turn.task" aria-live="polite">
+              <div aria-live="polite" aria-relevant="additions text">
+                <template v-if="turn.parts && turn.task">
+                  <span
+                    v-for="part in turn.parts.filter((part) => part.tool)"
+                    :key="part.id"
+                    class="tool-announcement"
+                  >
+                    {{ toolLabel(part.tool!, turn.task.status) }}
+                  </span>
+                </template>
                 <ul
-                  v-if="turn.tools?.length && !turn.parts"
+                  v-if="turn.task && turn.tools?.length && !turn.parts"
                   class="tool-progress"
                   aria-label="工具进度"
                 >
@@ -628,7 +637,7 @@ onUnmounted(() => {
                     :live="turn.task?.status === 'RUNNING'"
                   />
                   <MarkdownContent v-else-if="part.kind === 'text'" :content="part.text" />
-                  <p v-else-if="part.tool" class="tool-card" aria-live="polite">
+                  <p v-else-if="part.tool" class="tool-card">
                     {{
                       toolLabel(
                         part.tool,
@@ -1001,3 +1010,14 @@ onUnmounted(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.tool-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+</style>

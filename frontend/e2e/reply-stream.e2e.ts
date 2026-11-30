@@ -193,6 +193,7 @@ for (const width of [390, 1280]) {
     await expect(page.getByText('段落 36', { exact: true })).toBeVisible()
     const ordered = page.getByLabel('助手', { exact: true }).filter({ hasText: intro })
     const blockText = [intro, '记录.txt · 读取完成 · 已读至末尾', '记录.txt · 读取失败', /本次回复/]
+    await expect(ordered.locator('[aria-live="polite"]')).toContainText('记录.txt · 读取完成')
     await expect(ordered.locator('.markdown-content, .tool-card')).toHaveText(blockText)
     await expect.poll(distance).toBeLessThanOrEqual(1)
 
@@ -601,7 +602,9 @@ test('refreshes and reconnects from two tabs to the same running task', async ({
 
   await page.goto('/#/conversations/first')
   await expect(page.getByText(first, { exact: true })).toBeVisible()
-  await expect(page.getByText('工作记录.txt · 正在读取')).toBeVisible()
+  await expect(
+    page.locator('.tool-card').filter({ hasText: '工作记录.txt · 正在读取' })
+  ).toBeVisible()
   await expect(page.getByRole('button', { name: '周报 · 版本 1' })).toHaveCount(0)
   await page.reload()
   await expect(page.getByText(first, { exact: true })).toBeVisible()
@@ -613,8 +616,10 @@ test('refreshes and reconnects from two tabs to the same running task', async ({
   for (const tab of [page, other]) {
     await expect(tab.getByText(first, { exact: true })).toHaveCount(1)
     await expect(tab.getByText(restored + last, { exact: true })).toBeVisible()
-    await expect(tab.getByText('工作记录.txt · 读取完成')).toHaveCount(1)
-    await expect(tab.getByText('文档正文已准备', { exact: true })).toBeVisible()
+    await expect(
+      tab.locator('.tool-card').filter({ hasText: '工作记录.txt · 读取完成' })
+    ).toHaveCount(1)
+    await expect(tab.locator('.tool-card').filter({ hasText: '文档正文已准备' })).toBeVisible()
     await expect(tab.getByRole('button', { name: '周报 · 版本 1' })).toHaveCount(0)
     await expect(tab.getByText('请写周报', { exact: true })).toHaveCount(1)
   }

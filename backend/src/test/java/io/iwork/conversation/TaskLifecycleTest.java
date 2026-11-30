@@ -143,6 +143,7 @@ class TaskLifecycleTest {
                     queuedExecutions.add(input.message());
                 if (input.message().equals("hold")) Thread.sleep(30000);
                 if (input.message().equals("restart checkpoint")) {
+                    input.replyDelta().accept("earlier", "x", "text", "工具前说明");
                     input.replyDelta().accept("reply", "a", "text", "保留");
                     input.replyDelta().accept("reply", "a", "text", "尾部");
                     checkpointReady.release();
@@ -513,6 +514,24 @@ class TaskLifecycleTest {
                 .contains("INTERRUPTED", "interrupted", "保留尾部")
                 .doesNotContain("迟到");
 
+        var recoveredHistory =
+                json.readTree(
+                        admin.request(
+                                        "GET",
+                                        "/api/conversations/" + restartConversation + "/messages",
+                                        null,
+                                        false)
+                                .body());
+        var recoveredMessage =
+                recoveredHistory
+                        .path("items")
+                        .valueStream()
+                        .filter(m -> "assistant".equals(m.path("role").asString()))
+                        .findFirst()
+                        .orElseThrow();
+        assertThat(recoveredMessage.path("content").asString()).isEqualTo("保留尾部");
+        assertThat(recoveredMessage.path("partsSnapshot").toString()).contains("工具前说明", "保留尾部");
+
         var storageFailure =
                 admin.submitRun(
                         cid3,
@@ -561,6 +580,23 @@ class TaskLifecycleTest {
             try {
                 assertThat(admin.request("GET", "/api/tasks/" + taskId, null, false).body())
                         .contains("第一段。");
+                var owner =
+                        db.queryForObject(
+                                "SELECT u.id,u.username,u.display_name,u.role,u.must_change_password,u.auth_version FROM users u JOIN tasks t ON t.owner_id=u.id WHERE t.id=?",
+                                (row, n) ->
+                                        new io.iwork.identity.Caller(
+                                                row.getString(1),
+                                                row.getString(2),
+                                                row.getString(3),
+                                                row.getString(4),
+                                                row.getBoolean(5),
+                                                row.getLong(6)),
+                                taskId);
+                transactions.executeWithoutResult(
+                        tx -> {
+                            assertThat(tasks.pause(owner, taskId).status()).isEqualTo("PAUSED");
+                            tx.setRollbackOnly();
+                        });
                 var denied =
                         outsider.request("GET", "/api/tasks/" + taskId + "/ag-ui", null, false);
                 assertThat(denied.statusCode()).isEqualTo(404);
@@ -636,6 +672,7 @@ class TaskLifecycleTest {
                 var parts = restoredTask.path("partsSnapshot").path("parts");
                 assertThat(parts).hasSize(3);
                 assertThat(parts.get(0).path("text").asString()).isEqualTo("第一段。");
+                assertThat(parts.get(0).path("status").asString()).isEqualTo("completed");
                 var card = parts.get(1);
                 assertThat(card.path("kind").asString()).isEqualTo("tool");
                 assertThat(card.path("tool").path("materialLabel").asString()).isEqualTo("合同.txt");
@@ -667,6 +704,22 @@ class TaskLifecycleTest {
                                         .body())
                         .contains("RUN_ERROR", "execution_failed")
                         .doesNotContain("RUN_FINISHED", "private-provider-detail");
+                db.update("UPDATE tasks SET parts_snapshot=NULL WHERE id=?", taskId);
+                var legacy =
+                        json.readTree(
+                                        admin.request(
+                                                        "GET",
+                                                        "/api/conversations/" + cid + "/messages",
+                                                        null,
+                                                        false)
+                                                .body())
+                                .path("items")
+                                .get(1)
+                                .path("partsSnapshot")
+                                .path("parts");
+                assertThat(legacy).hasSize(2);
+                assertThat(legacy.get(0).path("tool")).isEqualTo(card.path("tool"));
+                assertThat(legacy.get(1).path("text").asString()).isEqualTo("第二段。");
             } finally {
                 releaseQueueGate.drainPermits();
             }

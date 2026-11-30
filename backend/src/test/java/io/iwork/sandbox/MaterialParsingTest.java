@@ -142,6 +142,8 @@ class MaterialParsingTest {
         r.add("iwork.sandbox-key-file", () -> System.getenv("IWORK_SANDBOX_TEST_KEY_FILE"));
     }
 
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean MaterialParsing parsing;
+
     @LocalServerPort int port;
     final ObjectMapper json = new ObjectMapper();
     static final reactor.core.publisher.Sinks.Empty<Void> fileGate =
@@ -855,7 +857,21 @@ class MaterialParsingTest {
                     json.readTree(admin.send("POST", "/api/conversations", "{}").body())
                             .path("id")
                             .asString();
-            holdAdmission.set(true);
+            var browserRead = new java.util.concurrent.Semaphore(0);
+            org.mockito.Mockito.doAnswer(
+                            invocation -> {
+                                if (!browserRead.tryAcquire(
+                                        55, java.util.concurrent.TimeUnit.SECONDS))
+                                    throw new AssertionError(
+                                            "Browser did not finish observing the running tool");
+                                return invocation.callRealMethod();
+                            })
+                    .when(parsing)
+                    .read(
+                            org.mockito.ArgumentMatchers.argThat(
+                                    input -> browserConversation.equals(input.conversationId())),
+                            org.mockito.ArgumentMatchers.eq(material),
+                            org.mockito.ArgumentMatchers.eq(0));
             var browser =
                     new ProcessBuilder(
                                     "node",
@@ -874,7 +890,7 @@ class MaterialParsingTest {
                                         output.lines()
                                                 .filter("admit-read"::equals)
                                                 .findFirst()
-                                                .ifPresent(line -> admitParse.release());
+                                                .ifPresent(line -> browserRead.release());
                                     } catch (java.io.IOException e) {
                                         throw new java.io.UncheckedIOException(e);
                                     }

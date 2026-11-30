@@ -163,6 +163,13 @@ paths:
                 outputPrice:
                   type: string
                   description: 十进制金额字符串
+                publicReasoning:
+                  type: string
+                  enum:
+                  - AUTO
+                  - NONE
+                  - CONTENT
+                  - SUMMARY
               additionalProperties: false
         required: true
       responses:
@@ -246,6 +253,13 @@ paths:
                 outputPrice:
                   type: string
                   description: 十进制金额字符串
+                publicReasoning:
+                  type: string
+                  enum:
+                  - AUTO
+                  - NONE
+                  - CONTENT
+                  - SUMMARY
               additionalProperties: false
         required: true
       responses:
@@ -3377,6 +3391,8 @@ components:
         name:
           type: string
         outputPrice:
+          type: string
+        publicReasoning:
           type: string
     io.iwork.model.ModelService.Settings:
       type: object

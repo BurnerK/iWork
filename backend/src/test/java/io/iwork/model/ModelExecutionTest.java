@@ -208,6 +208,14 @@ class ModelExecutionTest {
                                                 first, second, encrypted, content, usage, end,
                                                 "[DONE]"));
                     }
+                    if (current.contains("summary-fixture"))
+                        return reactor.core.publisher.Flux.just(
+                                content.replace(
+                                        "\"content\":",
+                                        "\"reasoning_content\":\"private-raw\",\"reasoning_details\":[{\"type\":\"reasoning.summary\",\"summary\":\"公开摘要\"}],\"content\":"),
+                                usage,
+                                end,
+                                "[DONE]");
                     if (current.contains("usage-fixture"))
                         return reactor.core.publisher.Flux.just(
                                 content,
@@ -860,6 +868,22 @@ class ModelExecutionTest {
                         .orElseThrow();
         assertThat(answer.path("content").asString()).isEqualTo("模型完成");
         assertThat(answer.path("partsSnapshot").toString()).contains("第一步核对");
+        configuration.put("baseUrl", "https://compatible.example.test/v1");
+        configuration.put("modelName", "registered-model");
+        configuration.put("publicReasoning", "SUMMARY");
+        assertThat(
+                        admin.request(
+                                        "PUT",
+                                        updatePath,
+                                        json.writeValueAsString(configuration),
+                                        true)
+                                .statusCode())
+                .isEqualTo(200);
+        var summary = submit(admin, cid, modelId, "summary-fixture");
+        awaitStatus(admin, summary, "COMPLETED");
+        assertThat(admin.request("GET", "/api/tasks/" + summary + "/ag-ui", null, false).body())
+                .contains("公开摘要", "模型完成")
+                .doesNotContain("private-raw");
         for (String prompt : List.of("usage-fixture", "plain-fixture")) {
             var plain = submit(admin, cid, modelId, prompt);
             awaitStatus(admin, plain, "COMPLETED");

@@ -85,6 +85,7 @@ const adminModel = model.extend({
   outputPrice: text,
   baseUrl: text,
   modelName: text,
+  publicReasoning: z.enum(['AUTO', 'NONE', 'CONTENT', 'SUMMARY']).default('AUTO'),
   apiKeyConfigured: z.boolean(),
   enabled: flag,
   contextWindow: number.nullable().optional(),

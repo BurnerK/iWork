@@ -291,6 +291,7 @@ paths:
                 inputPrice: {type: string, description: 十进制金额字符串}
                 outputPrice: {type: string, description: 十进制金额字符串}
                 enabled: {type: boolean}
+                publicReasoning: {type: string, enum: [AUTO, NONE, CONTENT, SUMMARY]}
                 contextWindow: {type: integer, minimum: 8192, maximum: 131072, nullable: true}
   /api/admin/models/{id}:
     put:

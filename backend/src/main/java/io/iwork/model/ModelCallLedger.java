@@ -37,7 +37,12 @@ public class ModelCallLedger implements ApplicationRunner {
     }
 
     public record Attempt(
-            String id, String modelId, String baseUrl, String modelName, String apiKeyCiphertext) {}
+            String id,
+            String modelId,
+            String baseUrl,
+            String modelName,
+            String apiKeyCiphertext,
+            String publicReasoning) {}
 
     private static BigDecimal cost(
             long input, long output, BigDecimal inputPrice, BigDecimal outputPrice) {
@@ -115,7 +120,8 @@ public class ModelCallLedger implements ApplicationRunner {
                             modelId,
                             (String) model.get("base_url"),
                             (String) model.get("model_name"),
-                            (String) model.get("api_key_ciphertext"));
+                            (String) model.get("api_key_ciphertext"),
+                            (String) model.get("public_reasoning"));
                 });
     }
 

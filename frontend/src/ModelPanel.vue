@@ -31,6 +31,7 @@ const emptyModel = () => ({
   name: '',
   baseUrl: '',
   modelName: '',
+  publicReasoning: 'AUTO',
   apiKey: '',
   inputPrice: '0.000000',
   outputPrice: '0.000000',
@@ -277,6 +278,7 @@ onMounted(load)
         ><input
           id="model-url"
           v-model="draft.baseUrl"
+          @input="draft.publicReasoning = 'AUTO'"
           name="baseUrl"
           type="url"
           required
@@ -290,6 +292,7 @@ onMounted(load)
         ><input
           id="model-upstream"
           v-model="draft.modelName"
+          @input="draft.publicReasoning = 'AUTO'"
           name="modelName"
           required
           maxlength="200"
@@ -313,6 +316,21 @@ onMounted(load)
         />
         <p id="window-help" class="hint">
           按供应商确认的模型窗口填写；首版最多使用 131072 Token。未配置时不能执行任务。
+        </p>
+        <label for="public-reasoning">可展示的思考</label>
+        <select
+          id="public-reasoning"
+          v-model="draft.publicReasoning"
+          :disabled="busy"
+          aria-describedby="reasoning-help"
+        >
+          <option value="AUTO">使用已验证的模型默认设置</option>
+          <option value="NONE">关闭</option>
+          <option value="SUMMARY">仅供应商标记为公开的摘要</option>
+          <option value="CONTENT">供应商确认可公开的 reasoning_content</option>
+        </select>
+        <p id="reasoning-help" class="hint">
+          请按当前端点和模型的供应商说明选择。公开内容将随会话保存。
         </p>
         <label for="model-credential">供应商 API Key{{ editing ? '' : '（必填）' }}</label
         ><input

@@ -116,6 +116,10 @@ public class GovernedModel {
                                                 call.apiKeyCiphertext());
                                 var approved = URI.create(call.baseUrl());
                                 boolean deepSeek = officialDeepSeek(approved, call.modelName());
+                                String mode =
+                                        call.publicReasoning().equals("AUTO")
+                                                ? (deepSeek ? "CONTENT" : "NONE")
+                                                : call.publicReasoning();
                                 var finished = new java.util.concurrent.atomic.AtomicBoolean();
                                 var outputBytes = new java.util.concurrent.atomic.AtomicLong();
                                 HttpTransport observed =
@@ -131,7 +135,7 @@ public class GovernedModel {
                                                             ModelCredentials.requireOrigin(
                                                                     approved, request.getUrl());
                                                             boolean display =
-                                                                    deepSeek
+                                                                    !mode.equals("NONE")
                                                                             && purpose.equals(
                                                                                     "MAIN")
                                                                             && allowsThinking(
@@ -149,7 +153,9 @@ public class GovernedModel {
                                                                                             raw,
                                                                                             finished,
                                                                                             outputBytes,
-                                                                                            display))
+                                                                                            display
+                                                                                                    ? mode
+                                                                                                    : "NONE"))
                                                                     .doOnComplete(
                                                                             () -> {
                                                                                 if (finished.get())
@@ -175,7 +181,9 @@ public class GovernedModel {
                                                 .baseUrl(call.baseUrl())
                                                 .modelName(call.modelName())
                                                 .formatter(
-                                                        deepSeek ? new DeepSeekFormatter() : null)
+                                                        deepSeek || mode.equals("CONTENT")
+                                                                ? new DeepSeekFormatter()
+                                                                : null)
                                                 .apiKey(key)
                                                 .stream(true)
                                                 .httpTransport(observed)
@@ -232,8 +240,7 @@ public class GovernedModel {
 
     private boolean allowsThinking(HttpRequest request, String model) {
         var body = json.readTree(request.getBody());
-        return Set.of("/chat/completions", "/v1/chat/completions")
-                        .contains(URI.create(request.getUrl()).getRawPath())
+        return URI.create(request.getUrl()).getRawPath().endsWith("/chat/completions")
                 && model.equals(body.path("model").asString(""))
                 && (!body.has("thinking")
                         || "enabled".equals(body.path("thinking").path("type").asString("")));
@@ -249,7 +256,7 @@ public class GovernedModel {
             String raw,
             java.util.concurrent.atomic.AtomicBoolean finished,
             java.util.concurrent.atomic.AtomicLong outputBytes,
-            boolean display) {
+            String mode) {
         if (raw.equals("[DONE]")) {
             ledger.retain(() -> ledger.complete(id));
             return raw;
@@ -267,15 +274,28 @@ public class GovernedModel {
                             .asString("")
                             .getBytes(StandardCharsets.UTF_8)
                             .length;
-            if (display && delta instanceof tools.jackson.databind.node.ObjectNode fields) {
+            if (!mode.equals("NONE")
+                    && delta instanceof tools.jackson.databind.node.ObjectNode fields) {
+                StringBuilder summary = new StringBuilder();
+                if (mode.equals("SUMMARY")) {
+                    for (var detail : fields.path("reasoning_details")) {
+                        if ("reasoning.summary".equals(detail.path("type").asString(""))
+                                && detail.path("summary").isString()) {
+                            summary.append(detail.path("summary").asString());
+                        }
+                    }
+                }
                 if (fields.has("reasoning")
                         || fields.has("reasoning_details")
-                        || fields.has("reasoning_content")
-                                && !fields.path("reasoning_content").isString()) {
+                        || fields.has("reasoning_content")) {
                     fields.remove("reasoning");
                     fields.remove("reasoning_details");
-                    if (!fields.path("reasoning_content").isString())
+                    if (!mode.equals("CONTENT") || !fields.path("reasoning_content").isString())
                         fields.remove("reasoning_content");
+                    if (!summary.isEmpty()) {
+                        fields.put("reasoning_content", summary.toString());
+                        output += summary.toString().getBytes(StandardCharsets.UTF_8).length;
+                    }
                     sanitized = true;
                 }
             }

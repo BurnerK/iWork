@@ -69,6 +69,8 @@ flowchart LR
 | 运行上下文 | `conversation_contexts` 按用户和会话保存运行上下文快照与会话摘要，关联来源任务。后续显式提交任务时可恢复上下文，完整的业务消息仍保存在 `messages`。 |
 | 调用与用量 | `model_calls` 记录每次模型调用的状态、预占与用量，`model_call_adjustments` 记录后续调整。 |
 
+模型管理中的“可展示的思考”按端点和模型设置。默认仅识别已验证的官方 DeepSeek 配置。对于兼容服务，管理员可按供应商声明选择公开的 `reasoning_content`，或仅接收 `reasoning_details` 中类型为 `reasoning.summary` 的 `summary` 字符串。选择“关闭”会停止展示。修改端点或模型名后，表单恢复默认设置。
+
 ### 文件、登录态与运行数据
 
 主应用的文件根目录由 `IWORK_FILES_DIRECTORY` 指定。本地开发脚本使用 `data/dev/files`。Compose 将宿主的 `${IWORK_DATA_DIR:-./data}/files` 挂载到容器内的 `/data/files`。

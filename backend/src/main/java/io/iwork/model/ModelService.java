@@ -33,7 +33,8 @@ class ModelService {
             String inputPrice,
             String outputPrice,
             boolean enabled,
-            Integer contextWindow) {}
+            Integer contextWindow,
+            String publicReasoning) {}
 
     private List<Model> models(String condition, Object... args) {
         return db.query(
@@ -48,7 +49,8 @@ class ModelService {
                                 r.getBigDecimal("input_price").toPlainString(),
                                 r.getBigDecimal("output_price").toPlainString(),
                                 r.getBoolean("enabled"),
-                                (Integer) r.getObject("context_window")),
+                                (Integer) r.getObject("context_window"),
+                                r.getString("public_reasoning")),
                 args);
     }
 
@@ -71,7 +73,7 @@ class ModelService {
         db.queryForObject(
                 "SELECT currency FROM model_settings WHERE id=1 FOR UPDATE", String.class);
         db.update(
-                "INSERT INTO models(id,name,base_url,model_name,api_key_ciphertext,input_price,output_price,enabled,context_window) VALUES(?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO models(id,name,base_url,model_name,api_key_ciphertext,input_price,output_price,enabled,context_window,public_reasoning) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 m.id(),
                 m.name(),
                 m.baseUrl(),
@@ -80,7 +82,8 @@ class ModelService {
                 m.inputPrice(),
                 m.outputPrice(),
                 m.enabled(),
-                m.contextWindow());
+                m.contextWindow(),
+                m.publicReasoning());
         return models("id=?", m.id()).getFirst();
     }
 
@@ -88,6 +91,11 @@ class ModelService {
         var keys = new java.util.HashSet<>(input.keySet());
         keys.remove("contextWindow");
         keys.remove("apiKey");
+        keys.remove("publicReasoning");
+        var reasoning = input.getOrDefault("publicReasoning", "AUTO");
+        if (!(reasoning instanceof String mode)
+                || !Set.of("AUTO", "NONE", "CONTENT", "SUMMARY").contains(mode))
+            throw new ApiFailure(400, "invalid_input");
         if (!keys.equals(
                         Set.of(
                                 "name",
@@ -117,7 +125,8 @@ class ModelService {
                 money(input.get("inputPrice")),
                 money(input.get("outputPrice")),
                 enabled,
-                window);
+                window,
+                mode);
     }
 
     @Transactional
@@ -143,7 +152,7 @@ class ModelService {
                             credentials.decrypt(modelId, previousUrl, ciphertext));
         }
         db.update(
-                "UPDATE models SET name=?,base_url=?,model_name=?,api_key_ciphertext=?,input_price=?,output_price=?,enabled=?,context_window=? WHERE id=?",
+                "UPDATE models SET name=?,base_url=?,model_name=?,api_key_ciphertext=?,input_price=?,output_price=?,enabled=?,context_window=?,public_reasoning=? WHERE id=?",
                 m.name(),
                 m.baseUrl(),
                 m.modelName(),
@@ -152,6 +161,7 @@ class ModelService {
                 m.outputPrice(),
                 m.enabled(),
                 m.contextWindow(),
+                m.publicReasoning(),
                 id);
         return models("id=?", id).getFirst();
     }
