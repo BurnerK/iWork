@@ -68,6 +68,8 @@ try:
     request = urllib.request.Request(url + "/health", headers={"Authorization": "Bearer " + key})
     wait_for_sandbox(request)
     env.update(IWORK_SANDBOX_TEST_URL=url, IWORK_SANDBOX_TEST_KEY_FILE=str(key_file))
+    if os.environ.get("IWORK_TEST_WORKBENCH") == "true":
+        env["IWORK_TEST_WORKBENCH"] = "true"
     try:
         subprocess.run([str(root / "backend/mvnw"), "-B", "-f", str(root / "backend/pom.xml"),
                         "-Pdistribution", "-DreuseForks=false", "clean", "verify"], cwd=root, env=env, check=True)

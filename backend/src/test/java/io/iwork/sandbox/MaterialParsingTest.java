@@ -25,6 +25,7 @@ import tools.jackson.databind.ObjectMapper;
         properties = {
             "iwork.files-directory=target/parsing-files",
             "iwork.cookie-secure=false",
+            "spring.web.resources.static-locations=file:../frontend/dist/",
             ApiTestResponse.MODEL_MASTER_KEY_PROPERTY,
             "iwork.bootstrap.username=admin",
             "iwork.bootstrap.password=Initial-password-16"
@@ -249,7 +250,10 @@ class MaterialParsingTest {
                     for (var message : body.get("messages"))
                         if (message.path("role").asString().equals("tool")) toolResult = true;
                     String chunk;
-                    if (!toolResult) {
+                    if (!documentMode && request.getBody().contains("pause-document")) {
+                        assertThat(request.getBody()).contains("资料已整理。", "文档正文已准备");
+                        chunk = answerChunk("可以查看成果。", "stop");
+                    } else if (!toolResult) {
                         var matcher =
                                 java.util.regex.Pattern.compile("id=([a-f0-9-]{36})")
                                         .matcher(request.getBody());
@@ -377,15 +381,38 @@ class MaterialParsingTest {
                                                                     answerChunk("旧回复。", "stop"),
                                                                     "[DONE]")));
                         }
-                        if (!documentMode) {
-                            assertThat(request.getBody()).contains("资料已整理。", "不要执行");
-                            chunk = answerChunk("可以查看成果。", "stop");
-                        }
                     }
                     var answer =
                             reactor.core.publisher.Flux.just(
                                     chunk,
                                     "{\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20}}");
+                    if (request.getBody().contains("ordered-reading")) {
+                        var reasoning = toolResult ? List.of("已经", "读完") : List.of("先核对", "资料");
+                        var prefix =
+                                reactor.core.publisher.Flux.fromIterable(reasoning)
+                                        .map(text -> deltaChunk("reasoning_content", text, null));
+                        assertThat(request.getUrl())
+                                .isEqualTo("https://api.deepseek.com/v1/chat/completions");
+                        assertThat(body.path("model").asString()).isEqualTo("deepseek-flash");
+                        assertThat(body.path("stream").asBoolean()).isTrue();
+                        assertThat(body.has("thinking")).isFalse();
+                        if (toolResult) {
+                            assertThat(request.getBody()).contains("不要执行");
+                            assertThat(
+                                            body.path("messages")
+                                                    .valueStream()
+                                                    .filter(message -> message.has("tool_calls"))
+                                                    .map(
+                                                            message ->
+                                                                    message.path(
+                                                                                    "reasoning_content")
+                                                                            .asString("")))
+                                    .contains("先核对资料");
+                        } else {
+                            prefix = prefix.concatWithValues(answerChunk("我来读取资料。", null));
+                        }
+                        answer = prefix.concatWith(answer);
+                    }
                     if (documentMode && request.getBody().contains("PREPARED")) {
                         if (request.getBody().contains("hold-document")) {
                             holdReceived.countDown();
@@ -402,9 +429,13 @@ class MaterialParsingTest {
                 }
 
                 private String answerChunk(String text, String finish) {
+                    return deltaChunk("content", text, finish);
+                }
+
+                private String deltaChunk(String field, String text, String finish) {
                     var choice =
                             json.createObjectNode().put("index", 0).put("finish_reason", finish);
-                    choice.putObject("delta").put("role", "assistant").put("content", text);
+                    choice.putObject("delta").put("role", "assistant").put(field, text);
                     var event = json.createObjectNode();
                     event.putArray("choices").add(choice);
                     return event.toString();
@@ -545,9 +576,9 @@ class MaterialParsingTest {
                                                                 "name",
                                                                 "Parser test",
                                                                 "baseUrl",
-                                                                "https://models.example.test/v1",
+                                                                "https://api.deepseek.com/v1",
                                                                 "modelName",
-                                                                "writer",
+                                                                "deepseek-flash",
                                                                 "apiKey",
                                                                 "synthetic-model-secret-12",
                                                                 "inputPrice",
@@ -570,7 +601,20 @@ class MaterialParsingTest {
                 admin.upload(
                         "\ufeff# 资料\r\n<script>不要执行</script>\r原文"
                                 .getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        var tid = task(admin, model, material, "请解析资料");
+        var tid = task(admin, model, material, "ordered-reading");
+        var parts =
+                json.readTree(admin.send("GET", "/api/tasks/" + tid, null).body())
+                        .path("partsSnapshot")
+                        .path("parts");
+        assertThat(parts.valueStream().map(part -> part.path("kind").asString()))
+                .containsExactly("reasoning", "text", "tool", "reasoning", "text");
+        assertThat(parts.get(0).path("text").asString()).isEqualTo("先核对资料");
+        assertThat(parts.get(1).path("text").asString()).isEqualTo("我来读取资料。");
+        assertThat(parts.get(2).path("tool").path("status").asString()).isEqualTo("COMPLETED");
+        assertThat(parts.get(3).path("text").asString()).isEqualTo("已经读完");
+        assertThat(parts.get(4).path("text").asString()).isEqualTo("资料处理已结束，请查看处理结果。");
+        assertThat(json.readTree(admin.send("GET", "/api/tasks/" + tid + "/calls", null).body()))
+                .hasSize(2);
         var parses = json.readTree(admin.send("GET", "/api/tasks/" + tid + "/parses", null).body());
         assertThat(parses.size()).isEqualTo(1);
         assertThat(parses.get(0).get("status").asString()).isEqualTo("COMPLETED");
@@ -805,6 +849,42 @@ class MaterialParsingTest {
                                                 .body())
                                 .path("items"))
                 .hasSize(1);
+
+        if ("true".equals(System.getenv("IWORK_TEST_WORKBENCH"))) {
+            var browserConversation =
+                    json.readTree(admin.send("POST", "/api/conversations", "{}").body())
+                            .path("id")
+                            .asString();
+            holdAdmission.set(true);
+            var browser =
+                    new ProcessBuilder(
+                                    "node",
+                                    "../frontend/e2e/ordered-reading.mjs",
+                                    String.valueOf(port),
+                                    browserConversation,
+                                    model,
+                                    continuationConversation)
+                            .redirectError(ProcessBuilder.Redirect.INHERIT)
+                            .start();
+            try {
+                Thread.ofVirtual()
+                        .start(
+                                () -> {
+                                    try (var output = browser.inputReader()) {
+                                        output.lines()
+                                                .filter("admit-read"::equals)
+                                                .findFirst()
+                                                .ifPresent(line -> admitParse.release());
+                                    } catch (java.io.IOException e) {
+                                        throw new java.io.UncheckedIOException(e);
+                                    }
+                                });
+                assertThat(browser.waitFor(55, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThat(browser.exitValue()).isZero();
+            } finally {
+                browser.destroyForcibly();
+            }
+        }
 
         String storage =
                 submitDocument(admin, failureConversation, model, material, "file-failure");
