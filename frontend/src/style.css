@@ -546,7 +546,7 @@ dialog::backdrop {
 .workspace-rail > a:is(.router-link-active, .workspace-link-current) {
   background: var(--border-light);
 }
-button:is(.secondary, .icon-control, .artifact-card, .composer-material-toggle) {
+button:is(.secondary, .icon-control, .artifact-card, .composer-material-toggle, .latest-message) {
   --button-hover-background: var(--border-subtle);
   --button-hover-color: var(--ink);
 }
@@ -961,8 +961,51 @@ summary:hover,
 summary {
   cursor: pointer;
 }
+.latest-overlay {
+  position: relative;
+  flex: 0 0 0;
+  pointer-events: none;
+}
+.latest-overlay::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 60px;
+  background: linear-gradient(to bottom, transparent, var(--canvas));
+}
 .latest-message {
-  align-self: center;
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 50%;
+  background: var(--canvas);
+  color: var(--black);
+  pointer-events: auto;
+}
+.latest-message::before {
+  content: '';
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  mask: url('/assets/icons/arrow-up.svg') center / contain no-repeat;
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .latest-fade-enter-active,
+  .latest-fade-leave-active {
+    transition: opacity 180ms ease;
+  }
+  .latest-fade-enter-from,
+  .latest-fade-leave-to {
+    opacity: 0;
+  }
 }
 .markdown-content {
   overflow-wrap: anywhere;

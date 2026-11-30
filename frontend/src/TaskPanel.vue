@@ -726,14 +726,17 @@ onUnmounted(() => {
         较早的任务
       </button>
     </div>
-    <button
-      v-if="showLatest"
-      class="secondary latest-message"
-      type="button"
-      @click="returnToLatest"
-    >
-      回到最新消息
-    </button>
+    <Transition name="latest-fade">
+      <div v-if="showLatest" class="latest-overlay">
+        <button
+          type="button"
+          class="latest-message"
+          aria-label="回到最新消息"
+          title="回到最新消息"
+          @click="returnToLatest"
+        />
+      </div>
+    </Transition>
     <div class="task-composer" @keydown.esc="closeMaterials">
       <div v-if="queuedItems.length" class="composer-queue">
         <div v-if="queuePaused" class="queue-paused">
