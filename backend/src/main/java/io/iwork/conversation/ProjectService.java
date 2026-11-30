@@ -113,23 +113,6 @@ public class ProjectService {
         return new TaskService.Page<>(rows.stream().limit(20).toList(), rows.size() > 20);
     }
 
-    @Transactional
-    public void move(Caller caller, String conversation, String project) {
-        write(caller);
-        if (db.queryForList(
-                        "SELECT id FROM conversations WHERE id=? AND owner_id=?",
-                        String.class,
-                        conversation,
-                        caller.id())
-                .isEmpty()) throw new ApiFailure(404, "not_found");
-        if (project != null) get(caller, project);
-        db.update(
-                "UPDATE conversations SET project_id=?,updated_at=CURRENT_TIMESTAMP(6) WHERE id=? AND owner_id=?",
-                project,
-                conversation,
-                caller.id());
-    }
-
     public TaskService.Page<Map<String, Object>> materials(Caller caller, String id, int page) {
         page(page);
         get(caller, id);

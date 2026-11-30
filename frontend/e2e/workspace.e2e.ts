@@ -458,6 +458,7 @@ test.describe('touch composer', () => {
       await route.fulfill({ json: envelope(data) })
     })
     await page.goto('/#/conversations/first?version=source-version')
+    await expect(page.getByText('项目归属', { exact: true })).toHaveCount(0)
     const composer = page.locator('.task-composer')
     const message = page.getByRole('textbox', { name: '工作要求（必填）' })
     const tools = page.getByRole('button', { name: /^资料/ })

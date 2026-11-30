@@ -876,10 +876,6 @@ summary:hover,
   min-width: 0;
   min-height: 0;
 }
-.conversation-membership {
-  padding: 8px 16px;
-  align-self: end;
-}
 .task-workspace {
   display: flex;
   flex: 1;

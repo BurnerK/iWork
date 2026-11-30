@@ -54,18 +54,6 @@ class ProjectController {
         return projects.conversations(caller, id, page);
     }
 
-    @PutMapping("/api/conversations/{id}/project")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    void move(
-            @AuthenticationPrincipal Caller caller,
-            @PathVariable String id,
-            @RequestBody Map<String, Object> input) {
-        if (!input.keySet().equals(java.util.Set.of("projectId"))
-                || input.get("projectId") != null && !(input.get("projectId") instanceof String))
-            throw new ApiFailure(400, "invalid_project");
-        projects.move(caller, id, (String) input.get("projectId"));
-    }
-
     private String reference(Map<String, Object> input, String key) {
         if (!input.keySet().equals(java.util.Set.of(key)) || !(input.get(key) instanceof String id))
             throw new ApiFailure(400, "invalid_project");

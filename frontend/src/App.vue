@@ -5,7 +5,6 @@ import TaskPanel from './TaskPanel.vue'
 import ModelPanel from './ModelPanel.vue'
 import DiagnosticsPanel from './DiagnosticsPanel.vue'
 import ProjectPanel from './ProjectPanel.vue'
-import ProjectMembership from './ProjectMembership.vue'
 import AgentPanel from './AgentPanel.vue'
 import PasswordField from './PasswordField.vue'
 import { ApiError, errorMessage, request } from './api'
@@ -276,16 +275,6 @@ function toggleUser(target: User) {
     await request(`/api/admin/users/${target.id}/status`, 'PATCH', { enabled: !target.enabled })
     await loadPanel()
   })
-}
-async function movedConversation() {
-  if (!selected.value) return
-  const id = selected.value.id
-  try {
-    const refreshed = await request<Conversation>(`/api/conversations/${id}`)
-    if (selected.value?.id === id) selected.value = refreshed
-  } catch (cause) {
-    await failure(cause)
-  }
 }
 async function paginate(delta: number) {
   page.value += delta
@@ -756,16 +745,6 @@ onUnmounted(() => document.removeEventListener('click', dismissAccountMenu, true
           </div>
         </aside>
         <article class="conversation-body">
-          <details v-if="selected" class="conversation-membership">
-            <summary>项目归属</summary>
-            <ProjectMembership
-              :key="`membership-${selected.id}-${selected.projectId}`"
-              :conversation-id="selected.id"
-              :project-id="selected.projectId"
-              @moved="movedConversation"
-              @failure="failure"
-            />
-          </details>
           <TaskPanel
             v-if="selected || route.name === 'conversations'"
             :key="selected?.id || 'draft'"

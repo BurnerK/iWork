@@ -278,17 +278,24 @@ public class ProjectSpaceTest {
                         admin.request("GET", "/api/projects/" + second + "/documents", null, false)
                                 .body())
                 .contains(artifact, version);
-        assertThat(
-                        admin.request(
-                                        "PUT",
-                                        "/api/conversations/" + cid + "/project",
-                                        json.writeValueAsString(Map.of("projectId", second)),
-                                        true)
-                                .statusCode())
-                .isEqualTo(204);
+        String secondConversation =
+                json.readTree(
+                                admin.request(
+                                                "POST",
+                                                "/api/conversations",
+                                                json.writeValueAsString(
+                                                        Map.of(
+                                                                "title",
+                                                                "项目会话",
+                                                                "projectId",
+                                                                second)),
+                                                true)
+                                        .body())
+                        .path("id")
+                        .asString();
         var revision =
                 admin.submitRun(
-                        cid,
+                        secondConversation,
                         json.writeValueAsString(
                                 Map.of(
                                         "requestId",
@@ -319,53 +326,6 @@ public class ProjectSpaceTest {
                         admin.request("GET", "/api/projects/" + project + "/documents", null, false)
                                 .body())
                 .contains(revisions.get(0).path("versionId").asString());
-        String moved = submit(admin, cid, model, material);
-        await(admin, moved);
-        var afterMove =
-                json.readTree(
-                                admin.request(
-                                                "GET",
-                                                "/api/conversations/" + cid + "/documents",
-                                                null,
-                                                false)
-                                        .body())
-                        .path("items")
-                        .get(0);
-        assertThat(
-                        admin.request(
-                                        "GET",
-                                        "/api/document-versions/"
-                                                + afterMove.path("versionId").asString()
-                                                + "/content",
-                                        null,
-                                        false)
-                                .body())
-                .contains("行动清单")
-                .doesNotContain("分工组织");
-        assertThat(
-                        admin.request(
-                                        "PUT",
-                                        "/api/conversations/" + cid + "/project",
-                                        "{\"projectId\":null}",
-                                        true)
-                                .statusCode())
-                .isEqualTo(204);
-        assertThat(
-                        json.readTree(
-                                        admin.request(
-                                                        "GET",
-                                                        "/api/conversations/" + cid,
-                                                        null,
-                                                        false)
-                                                .body())
-                                .path("projectId")
-                                .isNull())
-                .isTrue();
-        admin.request(
-                "PUT",
-                "/api/conversations/" + cid + "/project",
-                json.writeValueAsString(Map.of("projectId", project)),
-                true);
         assertThat(admin.request("DELETE", "/api/projects/" + project, null, true).statusCode())
                 .isEqualTo(204);
         var retained =
@@ -455,22 +415,6 @@ public class ProjectSpaceTest {
                                         "POST",
                                         "/api/projects/" + otherProject + "/documents",
                                         json.writeValueAsString(Map.of("versionId", version)),
-                                        true)
-                                .statusCode())
-                .isEqualTo(404);
-        assertThat(
-                        other.request(
-                                        "PUT",
-                                        "/api/conversations/" + cid + "/project",
-                                        json.writeValueAsString(Map.of("projectId", otherProject)),
-                                        true)
-                                .statusCode())
-                .isEqualTo(404);
-        assertThat(
-                        admin.request(
-                                        "PUT",
-                                        "/api/conversations/" + cid + "/project",
-                                        json.writeValueAsString(Map.of("projectId", otherProject)),
                                         true)
                                 .statusCode())
                 .isEqualTo(404);

@@ -20,7 +20,7 @@
 
 ## 无障碍
 
-- **使用原生控件。** 执行动作用 `button`，导航或下载用链接。表单里的普通操作按钮显式使用 `type="button"`，提交按钮使用 `type="submit"`。不可用的原生控件使用 `disabled`，让鼠标和键盘操作都遵从同一状态。[项目归属表单](../frontend/src/ProjectMembership.vue)
+- **使用原生控件。** 执行动作用 `button`，导航或下载用链接。表单里的普通操作按钮显式使用 `type="button"`，提交按钮使用 `type="submit"`。不可用的原生控件使用 `disabled`，让鼠标和键盘操作都遵从同一状态。[任务表单](../frontend/src/TaskPanel.vue)
 - **给控件可访问名称。** 输入框和选择框使用关联的 `label`，补充说明可通过 `aria-describedby` 关联。只有图标的按钮使用 `aria-label` 描述实际动作。展开按钮通过 `aria-expanded` 反映当前状态。[登录与改密表单](../frontend/src/App.vue) · [任务面板](../frontend/src/TaskPanel.vue)
 - **让键盘可以完成整个操作。** 检查 Tab 顺序、可见焦点以及 Enter 或 Space 是否能触发控件。模态对话框沿用原生 `dialog`，检查打开后的焦点、Escape 关闭和关闭后的焦点归还。现有端到端测试会用 Enter 打开文档预览，并检查关闭后焦点回到原成果卡片。[文档预览](../frontend/src/DocumentPanel.vue) · [工作台测试](../frontend/e2e/workspace.e2e.ts)
 - **用文字反馈操作结果。** 用 `role="status"` 呈现进度或成功信息，用 `role="alert"` 呈现需要及时感知的错误。状态变化应有明确的文本提示。流式回复中的工具进度使用独立的 `aria-live="polite"` 区域。[任务面板](../frontend/src/TaskPanel.vue) · [资料面板](../frontend/src/MaterialPanel.vue)

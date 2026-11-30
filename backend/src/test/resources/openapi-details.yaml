@@ -163,19 +163,6 @@ paths:
     put:
       summary: 更新项目
       requestBody: *project
-  /api/conversations/{id}/project:
-    put:
-      summary: 移动会话
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [projectId]
-              properties:
-                projectId: {type: string, nullable: true, description: 传 null 移出项目}
   /api/projects/{id}/materials:
     get:
       summary: 查询项目资料
