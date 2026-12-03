@@ -59,7 +59,7 @@ public class HarnessTaskRunner implements TaskRunner {
 
     private String run(Input input) {
         var attachments = parsing.attachments(input);
-        var toolkit = new TaskToolkit();
+        var toolkit = new TaskToolkit(input.toolProgress());
         if (!attachments.isEmpty()) toolkit.registerTool(parsing.new Tools(input, attachments));
         var documentTools = documents.new Tools(input);
         boolean preparedDocument =
@@ -69,10 +69,10 @@ public class HarnessTaskRunner implements TaskRunner {
         if (!preparedDocument && documents.baseVersion(input) != null)
             toolkit.registerTool(documentTools.new SourceTools());
         var webSearch = searchSettings.forTask();
-        var searchTools = webSearch.new Tools(input);
+        var searchTools = webSearch.new Tools();
         if (webSearch.enabled()) toolkit.registerTool(searchTools);
         var webFetch = searchSettings.fetchForTask();
-        var fetchTools = webFetch.new Tools(input);
+        var fetchTools = webFetch.new Tools();
         if (webFetch.enabled()) toolkit.registerTool(fetchTools);
         var allowedTools = java.util.Set.copyOf(toolkit.getToolNames());
         var prepared = conversations.load(input);

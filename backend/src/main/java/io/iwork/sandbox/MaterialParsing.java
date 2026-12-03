@@ -337,14 +337,14 @@ public class MaterialParsing implements ApplicationRunner {
                 name = "read_task_material",
                 description = ToolDescriptions.ReadTaskMaterial.DESCRIPTION)
         public Object read(
+                TaskRunner.ToolCall call,
                 @ToolParam(
                                 name = "materialId",
                                 description = ToolDescriptions.ReadTaskMaterial.MATERIAL_ID)
                         String materialId,
                 @ToolParam(name = "offset", description = ToolDescriptions.ReadTaskMaterial.OFFSET)
                         int offset) {
-            return input.observeTool(
-                    "read_task_material",
+            return call.observe(
                     materialLabel(materialId),
                     () -> MaterialParsing.this.read(input, materialId, offset));
         }

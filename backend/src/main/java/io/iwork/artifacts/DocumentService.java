@@ -332,14 +332,14 @@ public class DocumentService {
 
         @Tool(name = "prepare_document", description = ToolDescriptions.PrepareDocument.DESCRIPTION)
         public Map<String, Object> prepare(
+                TaskRunner.ToolCall call,
                 @ToolParam(name = "title", description = ToolDescriptions.PrepareDocument.TITLE)
                         String title,
                 @ToolParam(
                                 name = "markdown",
                                 description = ToolDescriptions.PrepareDocument.MARKDOWN)
                         String markdown) {
-            return input.observeTool(
-                    "prepare_document",
+            return call.observe(
                     null,
                     () -> {
                         if (baseVersion(input) != null && !sourceRead)
@@ -353,11 +353,12 @@ public class DocumentService {
                     name = "read_document_version",
                     description = ToolDescriptions.ReadDocumentVersion.DESCRIPTION)
             public Map<String, Object> read(
+                    TaskRunner.ToolCall call,
                     @ToolParam(
                                     name = "offset",
                                     description = ToolDescriptions.ReadDocumentVersion.OFFSET)
                             int offset) {
-                return input.observeTool("read_document_version", null, () -> readSource(offset));
+                return call.observe(null, () -> readSource(offset));
             }
 
             private Map<String, Object> readSource(int offset) {

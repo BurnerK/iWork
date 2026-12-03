@@ -2471,7 +2471,7 @@ paths:
       responses:
         "200":
           description: AG-UI SSE。发送完整回复快照和后续正文更新。CUSTOM iwork.context_usage 在主调用进行中推送最新用量快照，结构同任务列表的
-            contextUsage。CUSTOM iwork.tool 按序发送工具开始和结果，同一次调用使用同一 id。RUN_FINISHED 表示业务完成，文档任务的
+            contextUsage。CUSTOM iwork.tool 按序发送工具开始和结果，同一次调用使用同一张卡片的 id，callId 关联模型请求的工具调用；历史卡片可无 callId。RUN_FINISHED 表示业务完成，文档任务的
             result 包含已保存的 versionId、title 和 versionNumber。业务失败使用 RUN_ERROR。
           content:
             text/event-stream:
@@ -3234,6 +3234,8 @@ components:
     io.iwork.conversation.TaskRunner.ToolProgress:
       type: object
       properties:
+        callId:
+          type: string
         id:
           type: string
         materialLabel:

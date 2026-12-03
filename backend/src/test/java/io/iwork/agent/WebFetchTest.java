@@ -27,18 +27,6 @@ class WebFetchTest {
         var target = "https://github.com/stackblitz-labs/bolt.diy?utm_source=chatgpt.com";
         for (int status : List.of(403, 404, 429, 503)) {
             var events = new java.util.ArrayList<io.iwork.conversation.TaskRunner.ToolProgress>();
-            var input =
-                    new io.iwork.conversation.TaskRunner.Input(
-                            "task",
-                            "chat",
-                            null,
-                            "model",
-                            target,
-                            "TEXT",
-                            "",
-                            "",
-                            null,
-                            events::add);
             var requests = new java.util.concurrent.atomic.AtomicInteger();
             var fetch =
                     new WebFetch(json, "keenable", "") {
@@ -48,11 +36,16 @@ class WebFetchTest {
                             throw WebReadFailure.http("网页", status);
                         }
                     }
-                    .new Tools(input);
+                    .new Tools();
             int expected = status == 429 || status == 503 ? 2 : 1;
-            for (int i = 0; i < 2; i++)
-                assertThatThrownBy(() -> fetch.fetch(target))
+            for (int i = 0; i < 2; i++) {
+                var call =
+                        new io.iwork.conversation.TaskRunner.ToolCall(
+                                "fetch-" + i, "web_fetch", events::add);
+                assertThatThrownBy(() -> fetch.fetch(call, target))
                         .hasMessageContaining("HTTP " + status);
+                call.finish(false);
+            }
             assertThat(requests.get()).isEqualTo(expected);
             assertThat(events.getLast().summary()).contains("HTTP " + status);
             assertThat(events.getLast().summary().contains("已重试")).isEqualTo(expected == 2);

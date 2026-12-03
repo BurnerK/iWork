@@ -1,6 +1,7 @@
 package io.iwork.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.*;
 
 import io.agentscope.core.message.*;
@@ -178,6 +179,14 @@ class HarnessToolBatchTest {
                                         .isNotBlank());
         assertThat(((TextBlock) receipts.getLast().getOutput().getFirst()).getText())
                 .contains("可用结果");
+        assertThat(progress)
+                .extracting(TaskRunner.ToolProgress::callId, TaskRunner.ToolProgress::status)
+                .containsExactly(
+                        tuple("invalid", "FAILED"),
+                        tuple("failed", "RUNNING"),
+                        tuple("failed", "FAILED"),
+                        tuple("ok", "RUNNING"),
+                        tuple("ok", "COMPLETED"));
         verify(parsing, times(2)).read(eq(input), any(), anyInt());
     }
 }
