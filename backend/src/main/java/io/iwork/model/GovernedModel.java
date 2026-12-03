@@ -91,6 +91,10 @@ public class GovernedModel {
 
             public Flux<ChatResponse> stream(
                     List<Msg> messages, List<ToolSchema> tools, GenerateOptions ignored) {
+                return attempt(messages, tools).transformDeferred(ModelRequestRetry::apply);
+            }
+
+            private Flux<ChatResponse> attempt(List<Msg> messages, List<ToolSchema> tools) {
                 return Flux.defer(
                         () -> {
                             if (tools != null

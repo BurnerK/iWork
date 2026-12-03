@@ -100,6 +100,10 @@ class ModelExecutionTest {
     record ProviderRequest(String url, String authorization) {}
 
     static volatile ProviderRequest lastProviderRequest;
+    static volatile java.util.concurrent.CountDownLatch backoffRequest =
+            new java.util.concurrent.CountDownLatch(0);
+    static final java.util.concurrent.atomic.AtomicInteger transientRequests =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     static final java.util.concurrent.atomic.AtomicInteger cancellations =
             new java.util.concurrent.atomic.AtomicInteger();
@@ -204,6 +208,20 @@ class ModelExecutionTest {
                             "{\"id\":\"provider-one\",\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"total_tokens\":120}}";
                     String end =
                             "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}";
+                    if (current.contains("backoff-fixture")) {
+                        backoffRequest.countDown();
+                        return reactor.core.publisher.Flux.error(
+                                new io.agentscope.core.model.transport.HttpTransportException(
+                                        "rate limited", 429, ""));
+                    }
+                    if (current.contains("transient-fixture")
+                            && transientRequests.incrementAndGet() == 1)
+                        return reactor.core.publisher.Flux.just(content.replace("模型完成", "模型"))
+                                .concatWith(
+                                        reactor.core.publisher.Flux.error(
+                                                new io.agentscope.core.model.transport
+                                                        .HttpTransportException(
+                                                        "unavailable", 503, "")));
                     if (current.contains("display-fixture")) {
                         var first =
                                 content.replace(
@@ -573,6 +591,67 @@ class ModelExecutionTest {
                         .get(0);
         assertThat(partialCall.get("inputTokens").asLong()).isEqualTo(100);
         assertThat(partialCall.get("outputTokens").isNull()).isTrue();
+        var retried = submit(admin, cid, modelId, "transient-fixture");
+        awaitStatus(admin, retried, "COMPLETED");
+        var retryMessages =
+                json.readTree(
+                                admin.request(
+                                                "GET",
+                                                "/api/conversations/" + cid + "/messages",
+                                                null,
+                                                false)
+                                        .body())
+                        .path("items");
+        var publishedReplies = new java.util.ArrayList<String>();
+        for (var message : retryMessages)
+            if (retried.equals(message.path("taskId").asString())
+                    && "assistant".equals(message.path("role").asString()))
+                publishedReplies.add(message.path("content").asString());
+        assertThat(publishedReplies).containsExactly("模型完成");
+        assertThat(transientRequests.get()).isEqualTo(2);
+        assertThat(
+                        json.readTree(
+                                        admin.request(
+                                                        "GET",
+                                                        "/api/tasks/" + retried + "/calls",
+                                                        null,
+                                                        false)
+                                                .body())
+                                .size())
+                .isEqualTo(2);
+        int beforeExhaustion = requests.get();
+        var exhausted = submit(admin, cid, modelId, "backoff-fixture");
+        awaitStatus(admin, exhausted, "FAILED");
+        assertThat(requests.get()).isEqualTo(beforeExhaustion + 4);
+
+        for (String stop : List.of("cancel", "revoke", "budget")) {
+            int previous = requests.get();
+            backoffRequest = new java.util.concurrent.CountDownLatch(1);
+            var waiting = submit(admin, cid, modelId, "backoff-fixture " + stop);
+            assertThat(backoffRequest.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            if (stop.equals("cancel"))
+                admin.request("POST", "/api/tasks/" + waiting + "/cancel", "{}", true);
+            else if (stop.equals("revoke"))
+                admin.request(
+                        "PUT",
+                        "/api/admin/users/" + uid + "/model-access",
+                        "{\"modelIds\":[]}",
+                        true);
+            else
+                admin.request(
+                        "PUT", "/api/admin/users/" + uid + "/budget", "{\"limit\":\"0\"}", true);
+            awaitStatus(admin, waiting, stop.equals("cancel") ? "CANCELLED" : "FAILED");
+            assertThat(requests.get()).isEqualTo(previous + 1);
+            if (stop.equals("revoke"))
+                admin.request(
+                        "PUT",
+                        "/api/admin/users/" + uid + "/model-access",
+                        json.writeValueAsString(Map.of("modelIds", List.of(modelId))),
+                        true);
+            if (stop.equals("budget"))
+                admin.request(
+                        "PUT", "/api/admin/users/" + uid + "/budget", "{\"limit\":\"1\"}", true);
+        }
         int count = requests.get();
         var failed = submit(admin, cid, modelId, "error");
         awaitStatus(admin, failed, "FAILED");
