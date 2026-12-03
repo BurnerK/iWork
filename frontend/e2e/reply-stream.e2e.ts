@@ -155,7 +155,21 @@ for (const width of [390, 1280]) {
               ],
             },
           },
-          ...tools.flatMap((tool) => [
+          ...tools.slice(0, 2).map((tool) => ({
+            type: 'CUSTOM', name: 'iwork.tool', value: { ...tool, status: 'RUNNING', summary: null },
+          })),
+          { type: 'CUSTOM', name: 'iwork.tool', value: tools[1] },
+        ])
+          window.dispatchEvent(new CustomEvent('reply', { detail: JSON.stringify(data) }))
+      },
+      { intro, tools }
+    )
+    await expect(page.locator('.tool-card')).toHaveText(['记录.txt · 正在读取', '记录.txt · 读取失败'])
+    await page.evaluate(
+      (tools) => {
+        for (const data of [
+          { type: 'CUSTOM', name: 'iwork.tool', value: tools[0] },
+          ...tools.slice(2).flatMap((tool) => [
             { type: 'CUSTOM', name: 'iwork.tool', value: { ...tool, status: 'RUNNING' } },
             { type: 'CUSTOM', name: 'iwork.tool', value: tool },
           ]),
@@ -164,7 +178,7 @@ for (const width of [390, 1280]) {
         ])
           window.dispatchEvent(new CustomEvent('reply', { detail: JSON.stringify(data) }))
       },
-      { intro, tools }
+      tools
     )
     await expect(page.getByText(intro, { exact: true })).toBeVisible()
     const thoughts = page.getByRole('button', { name: '思考过程' })

@@ -179,6 +179,44 @@ class ConversationContextTest {
                             return reactor.core.publisher.Flux.just("[DONE]");
                         if (summaryMode.equals("hold")) return reactor.core.publisher.Flux.never();
                     }
+                    if (last.equals("运行混合工具批次"))
+                        return reactor.core.publisher.Flux.just(readChunk("truncated-call",secondFile)
+                                .replace("\"finish_reason\":\"tool_calls\"", "\"finish_reason\":\"length\""), "[DONE]");
+                    if (messages.get(messages.size()-1).path("tool_call_id").asString("").equals("truncated-call")) {
+                        var mapper = new ObjectMapper();
+                        var chunk = mapper.readTree(readChunk("approved-sibling", secondFile));
+                        var calls =
+                                (tools.jackson.databind.node.ArrayNode)
+                                        chunk.path("choices")
+                                                .get(0)
+                                                .path("delta")
+                                                .path("tool_calls");
+                        var unknown =
+                                ((tools.jackson.databind.node.ObjectNode) calls.get(0)).deepCopy();
+                        unknown.put("index", 1).put("id", "unapproved-sibling");
+                        ((tools.jackson.databind.node.ObjectNode) unknown.path("function"))
+                                .put("name", "unavailable_tool");
+                        calls.add(unknown);
+                        var invalid = unknown.deepCopy();
+                        invalid.put("index", 2).put("id", "invalid-sibling");
+                        ((tools.jackson.databind.node.ObjectNode) invalid.path("function"))
+                                .put("name", "read_task_material")
+                                .put(
+                                        "arguments",
+                                        mapper.writeValueAsString(
+                                                Map.of("materialId", secondFile, "offset", "bad")));
+                        calls.add(invalid);
+                        return reactor.core.publisher.Flux.just(chunk.toString(), "[DONE]");
+                    }
+                    if (last.equals("重新打开混合批次")) {
+                        assertThat(messages.toString())
+                                .contains("approved-sibling", "保留页")
+                                .doesNotContain(
+                                        "truncated-call",
+                                        "unapproved-sibling",
+                                        "invalid-sibling",
+                                        "unavailable_tool");
+                    }
                     if (!summarizing && last.equals("读取两份资料"))
                         return reactor.core.publisher.Flux.just(
                                 readChunk("large-call", firstFile), "[DONE]");
@@ -380,6 +418,9 @@ class ConversationContextTest {
                         org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.eq(secondFile),
                         org.mockito.ArgumentMatchers.eq(0));
+        String mixed = conversation(admin);
+        taskWithFiles(admin, mixed, modelId, "运行混合工具批次", List.of(secondFile));
+        taskWithFiles(admin, mixed, modelId, "重新打开混合批次", List.of(secondFile));
         summaryMode = "material";
         try {
             taskWithFiles(

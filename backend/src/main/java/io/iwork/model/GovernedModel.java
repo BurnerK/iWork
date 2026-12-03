@@ -106,7 +106,11 @@ public class GovernedModel {
                                         .subscribeOn(Schedulers.boundedElastic())
                                         .map(reduced -> attempt(reduced, tools, "OVERFLOW"));
                 return Flux.defer(
-                        () -> ModelRequestRetry.apply(attempt(messages, tools, purpose), recovery));
+                        () ->
+                                ModelRequestRetry.apply(
+                                        attempt(messages, tools, purpose),
+                                        recovery,
+                                        this::displaysReasoning));
             }
 
             private Flux<ChatResponse> attempt(
@@ -175,8 +179,10 @@ public class GovernedModel {
                                                                     .onErrorMap(
                                                                             HttpTransportException
                                                                                     .class,
-                                                                            GovernedModel.this
-                                                                                    ::classifyHttpFailure)
+                                                                            failure ->
+                                                                                    classifyHttpFailure(
+                                                                                            approved,
+                                                                                            failure))
                                                                     .map(
                                                                             raw ->
                                                                                     observe(
@@ -273,35 +279,35 @@ public class GovernedModel {
         }
     }
 
-    private Throwable classifyHttpFailure(HttpTransportException failure) {
-        var status = failure.getStatusCode();
-        if (Objects.equals(status, 413)) return new ProviderContextOverflow();
-        if ((!Objects.equals(status, 400) && !Objects.equals(status, 422))
-                || failure.getResponseBody() == null) return failure;
-        try {
-            var body = json.readTree(failure.getResponseBody());
-            if (body != null && contextOverflow(body.path("error")))
-                return new ProviderContextOverflow();
-        } catch (tools.jackson.core.JacksonException invalidBody) {
-            return failure;
+    private Throwable classifyHttpFailure(URI endpoint, HttpTransportException failure) {
+        String body = Objects.toString(failure.getResponseBody(), "");
+        Integer status = failure.getStatusCode();
+        if ("api.cerebras.ai".equalsIgnoreCase(endpoint.getHost())
+                && Objects.equals(status, org.springframework.http.HttpStatus.BAD_REQUEST.value())
+                && (body.isBlank()
+                        || body.matches("(?i)(?:400\\s*(?:status code)?\\s*)?\\(no body\\)")))
+            return new ProviderContextOverflow();
+        String detail = body.isBlank() ? Objects.toString(failure.getMessage(), "") : body;
+        if (body.stripLeading().startsWith("{")) {
+            try {
+                var parsed = json.readTree(body);
+                detail =
+                        providerErrorDetail(
+                                parsed.hasNonNull("error") ? parsed.path("error") : parsed);
+            } catch (tools.jackson.core.JacksonException ignored) {
+                detail = body;
+            }
         }
-        return failure;
+        var classified = ProviderFailure.classify(status, detail);
+        if (status == null
+                && body.isBlank()
+                && failure.getCause() != null
+                && !(classified instanceof ProviderFailure.Transient)) return failure;
+        return classified;
     }
 
-    private static final Set<String> OVERFLOW_CODES =
-            Set.of(
-                    "context_length_exceeded",
-                    "model_context_window_exceeded",
-                    "context_window_exceeded",
-                    "prompt_too_long");
-
-    private static boolean contextOverflow(JsonNode error) {
-        if (OVERFLOW_CODES.contains(error.path("code").asString(""))
-                || OVERFLOW_CODES.contains(error.path("type").asString(""))) return true;
-        String message = error.path("message").asString("").toLowerCase(Locale.ROOT);
-        return message.contains("maximum context length")
-                || message.contains("input exceeds the context window")
-                || message.contains("prompt is too long");
+    private static String providerErrorDetail(JsonNode error) {
+        return error.path("message").asString("") + "\n" + error;
     }
 
     private static boolean officialDeepSeek(URI base, String model) {
@@ -344,15 +350,19 @@ public class GovernedModel {
         }
         if (raw.length() > 1048576) throw new ApiFailure(502, "model_output_limit");
         var chunk = json.readTree(raw);
-        if (chunk.hasNonNull("error")) {
-            if (contextOverflow(chunk.path("error"))) throw new ProviderContextOverflow();
-            throw new ApiFailure(502, "model_failed");
-        }
+        if (chunk.hasNonNull("error"))
+            throw ProviderFailure.classify(null, providerErrorDetail(chunk.path("error")));
         long output = 0;
         boolean sanitized = false;
         for (var choice : chunk.path("choices")) {
-            if (OVERFLOW_CODES.contains(choice.path("finish_reason").asString("")))
-                throw new ProviderContextOverflow();
+            String reason = choice.path("finish_reason").asString("");
+            if (Set.of(
+                            "context_length_exceeded",
+                            "model_context_window_exceeded",
+                            "context_window_exceeded",
+                            "prompt_too_long")
+                    .contains(reason)) throw new ProviderContextOverflow();
+            if ("error".equals(reason)) throw new ProviderFailure.Transient();
             if (choice.hasNonNull("finish_reason")) finished.set(true);
             var delta = choice.path("delta");
             output += delta.path("content").asString("").getBytes(StandardCharsets.UTF_8).length;

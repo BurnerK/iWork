@@ -150,26 +150,78 @@ public class ConversationContext {
                     if (!(block instanceof ToolUseBlock call)
                             || message.getRole() != MsgRole.ASSISTANT
                             || call.getId() == null
-                            || !grants.contains("tool/" + call.getName())
+                            || !authorized(call, grants)
                             || pending.put(call.getId(), call.getName()) != null) return false;
-                    if ("read_task_material".equals(call.getName())) {
-                        var material = call.getInput().get("materialId");
-                        if (material == null && call.getContent() != null) {
-                            try {
-                                material =
-                                        JSON.readTree(call.getContent())
-                                                .path("materialId")
-                                                .asString();
-                            } catch (tools.jackson.core.JacksonException malformed) {
-                                return false;
-                            }
-                        }
-                        if (!grants.contains("material/" + material)) return false;
-                    }
                 }
             }
         }
         return pending.isEmpty();
+    }
+
+    private static boolean authorized(ToolUseBlock call, Set<String> grants) {
+        if (!grants.contains("tool/" + call.getName())) return false;
+        if ("read_task_material".equals(call.getName())) {
+            var material = call.getInput().get("materialId");
+            if (material == null && call.getContent() != null) {
+                try {
+                    material = JSON.readTree(call.getContent()).path("materialId").asString();
+                } catch (tools.jackson.core.JacksonException malformed) {
+                    return false;
+                }
+            }
+            if (!grants.contains("material/" + material)) return false;
+        }
+        return true;
+    }
+
+    private static List<Msg> snapshotMessages(List<Msg> history, Set<String> grants) {
+        var messages = new ArrayList<Msg>();
+        for (int i = 0; i < history.size(); i++) {
+            var message = history.get(i);
+            if (message.getRole() == MsgRole.TOOL) continue;
+            var receipts = new LinkedHashMap<String, Msg>();
+            while (i + 1 < history.size() && history.get(i + 1).getRole() == MsgRole.TOOL) {
+                var receipt = history.get(++i);
+                if (receipt.getContent().size() == 1
+                        && receipt.getContent().getFirst() instanceof ToolResultBlock result
+                        && !Boolean.TRUE.equals(result.getMetadata().get(TaskToolkit.UNEXECUTED))
+                        && !result.isSuspended()
+                        && result.getState() != ToolResultState.RUNNING
+                        && result.getState() != ToolResultState.INTERRUPTED)
+                    receipts.put(result.getId(), receipt);
+            }
+            var blocks = new ArrayList<ContentBlock>();
+            var retained = new ArrayList<Msg>();
+            var ids = new HashSet<String>();
+            for (var call : message.getContentBlocks(ToolUseBlock.class))
+                if (!ids.add(call.getId())) receipts.remove(call.getId());
+            for (var block : message.getContent()) {
+                if (block instanceof TextBlock) blocks.add(block);
+                if (block instanceof ToolUseBlock call
+                        && message.getRole() == MsgRole.ASSISTANT
+                        && authorized(call, grants)) {
+                    var receipt = receipts.remove(call.getId());
+                    if (receipt != null
+                            && Objects.equals(
+                                    call.getName(),
+                                    ((ToolResultBlock) receipt.getContent().getFirst())
+                                            .getName())) {
+                        blocks.add(call);
+                        retained.add(receipt);
+                    }
+                }
+            }
+            if (!blocks.isEmpty())
+                messages.add(
+                        Msg.builder()
+                                .id(message.getId())
+                                .role(message.getRole())
+                                .name(message.getName())
+                                .content(blocks)
+                                .build());
+            messages.addAll(retained);
+        }
+        return messages;
     }
 
     private Flux<ChatResponse> summarize(Model model, String history, int limit) {
@@ -365,21 +417,7 @@ public class ConversationContext {
                     last[0] = message;
                     add(digest, message);
                 });
-        var messages = new ArrayList<Msg>();
-        for (var message : state.getContext()) {
-            var blocks =
-                    message.getContent().stream()
-                            .filter(block -> !(block instanceof ThinkingBlock))
-                            .toList();
-            if (!blocks.isEmpty())
-                messages.add(
-                        Msg.builder()
-                                .id(message.getId())
-                                .role(message.getRole())
-                                .name(message.getName())
-                                .content(blocks)
-                                .build());
-        }
+        var messages = snapshotMessages(state.getContext(), grants);
         if (last[0] == null
                 || !"assistant".equals(last[0].role())
                 || messages.isEmpty()

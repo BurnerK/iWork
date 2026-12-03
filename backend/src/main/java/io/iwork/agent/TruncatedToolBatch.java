@@ -27,7 +27,9 @@ record TruncatedToolBatch(TaskModel model) implements MiddlewareBase {
                             "Tool call \""
                                     + call.getName()
                                     + "\" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.");
-            history.add(ToolResultMessageBuilder.buildToolResultMsg(result, call, agent.getName()));
+            history.add(
+                    ToolResultMessageBuilder.buildToolResultMsg(
+                            TaskToolkit.unexecuted(result), call, agent.getName()));
         }
         return Flux.empty();
     }

@@ -1,13 +1,13 @@
 package io.iwork.model;
 
-import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.*;
 import io.agentscope.core.model.ChatResponse;
-import io.agentscope.core.model.ModelHttpException;
 import io.agentscope.core.model.transport.HttpTransportException;
 import io.iwork.identity.ApiFailure;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
+import java.util.function.BooleanSupplier;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.SynchronousSink;
@@ -19,8 +19,17 @@ final class ModelRequestRetry {
     private int prefix;
     private int cursor;
 
-    static Flux<ChatResponse> apply(Flux<ChatResponse> attempt, Mono<Flux<ChatResponse>> recovery) {
-        var retry = new ModelRequestRetry();
+    private final BooleanSupplier displaysReasoning;
+
+    private ModelRequestRetry(BooleanSupplier displaysReasoning) {
+        this.displaysReasoning = displaysReasoning;
+    }
+
+    static Flux<ChatResponse> apply(
+            Flux<ChatResponse> attempt,
+            Mono<Flux<ChatResponse>> recovery,
+            BooleanSupplier displaysReasoning) {
+        var retry = new ModelRequestRetry(displaysReasoning);
         var normal = retry.withTransientRetries(attempt);
         if (recovery == null) return normal;
         return normal.onErrorResume(
@@ -46,9 +55,52 @@ final class ModelRequestRetry {
     private Flux<ChatResponse> consume(Flux<ChatResponse> attempt) {
         prefix = published.length();
         cursor = 0;
-        return attempt.<ChatResponse>handle(this::emit)
+        var pending = new ArrayList<ChatResponse>();
+        return attempt.<ChatResponse>handle(
+                        (response, sink) -> {
+                            var blocks = response.getContent();
+                            if (blocks == null) blocks = List.of();
+                            var live = new ArrayList<ContentBlock>();
+                            for (var block : blocks) {
+                                if (block instanceof ToolUseBlock
+                                        || block instanceof ThinkingBlock
+                                                && !displaysReasoning.getAsBoolean())
+                                    pending.add(
+                                            new ChatResponse(
+                                                    response.getId(),
+                                                    List.of(block),
+                                                    null,
+                                                    null,
+                                                    null));
+                                else live.add(block);
+                            }
+                            if (pending.isEmpty()) {
+                                emit(response, sink);
+                            } else {
+                                if (!live.isEmpty())
+                                    emit(
+                                            new ChatResponse(
+                                                    response.getId(), live, null, null, null),
+                                            sink);
+                                if (response.getFinishReason() != null
+                                        || response.getUsage() != null
+                                        || response.getMetadata() != null
+                                                && !response.getMetadata().isEmpty())
+                                    pending.add(
+                                            new ChatResponse(
+                                                    response.getId(),
+                                                    List.of(),
+                                                    response.getUsage(),
+                                                    response.getMetadata(),
+                                                    response.getFinishReason()));
+                            }
+                        })
                 .concatWith(
-                        Flux.defer(() -> cursor < prefix ? Flux.error(diverged()) : Flux.empty()));
+                        Flux.defer(
+                                () ->
+                                        cursor < prefix
+                                                ? Flux.error(diverged())
+                                                : Flux.fromIterable(pending)));
     }
 
     private void emit(ChatResponse response, SynchronousSink<ChatResponse> sink) {
@@ -88,9 +140,8 @@ final class ModelRequestRetry {
     private static boolean transientFailure(Throwable error) {
         boolean transport = false;
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ProviderFailure.Transient) return true;
             if (cause instanceof ApiFailure) return "model_timeout".equals(cause.getMessage());
-            if (cause instanceof ModelHttpException http && http.getStatusCode() != null)
-                return Set.of(408, 429, 500, 502, 503, 504, 529).contains(http.getStatusCode());
             if (cause instanceof HttpTransportException) transport = true;
             if (transport
                     && (cause instanceof java.net.SocketException

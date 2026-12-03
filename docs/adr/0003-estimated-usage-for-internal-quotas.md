@@ -26,6 +26,8 @@
 
 临时故障最多重试 3 次，依次等待 2、4、8 秒。明确的输入溢出最多压缩恢复一次。补充输入与后续输入分别排队，每次消费一条，使用各自的轮次边界。[Pi 默认值](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/settings-defaults.ts) · [退避计算](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/ai/src/utils/retry.ts) · [输入队列](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/agent/src/agent-loop.ts)
 
+HTTP 错误和流内错误使用 Pi v1.7.0 的供应商错误匹配规则。账户额度耗尽立即结束；明确的输入过长触发一次压缩；临时过载和网络中断进入退避。HTTP 状态、错误码和提示词仅用于本地分类。已公开的正文重试时须逐字匹配，尚未执行的工具参数随失败请求丢弃。[故障分类](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/ai/src/utils/retry.ts) · [上下文溢出分类](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/ai/src/utils/overflow.ts)
+
 ## 影响
 
 ### 积极影响

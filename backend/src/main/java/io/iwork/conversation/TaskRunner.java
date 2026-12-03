@@ -32,6 +32,7 @@ public interface TaskRunner {
         private volatile String materialLabel;
         private volatile String summary;
         private volatile String failureSummary;
+        private boolean started;
         private boolean finished;
 
         public ToolCall(String callId, String name, Consumer<ToolProgress> events) {
@@ -43,6 +44,7 @@ public interface TaskRunner {
         public <T> T observe(String label, Supplier<T> execute) {
             synchronized (this) {
                 if (finished) throw new IllegalStateException("Tool call already finished");
+                started = true;
                 materialLabel = label;
                 emit("RUNNING", null);
             }
@@ -63,6 +65,10 @@ public interface TaskRunner {
                     materialLabel = title + " · 版本 " + version;
             }
             return result;
+        }
+
+        public synchronized boolean started() {
+            return started;
         }
 
         public synchronized void finish(boolean success) {

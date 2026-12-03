@@ -16,6 +16,15 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 final class TaskToolkit extends Toolkit {
+    static final String UNEXECUTED = "iwork.unexecuted";
+
+    static ToolResultBlock unexecuted(ToolResultBlock result) {
+        var metadata = new java.util.HashMap<>(result.getMetadata());
+        metadata.put(UNEXECUTED, true);
+        return new ToolResultBlock(
+                result.getId(), result.getName(), result.getOutput(), metadata, result.getState());
+    }
+
     private final Consumer<TaskRunner.ToolProgress> events;
 
     TaskToolkit(Consumer<TaskRunner.ToolProgress> events) {
@@ -40,10 +49,11 @@ final class TaskToolkit extends Toolkit {
                                     .build();
                     return super.callTools(List.of(call), config, agent, scoped, request, chunks)
                             .map(List::getFirst)
-                            .doOnNext(
+                            .map(
                                     result -> {
                                         if (getTool(call.getName()) != null)
                                             progress.finish(succeeded(result));
+                                        return progress.started() ? result : unexecuted(result);
                                     });
                 };
         var batch = Flux.fromIterable(calls);
