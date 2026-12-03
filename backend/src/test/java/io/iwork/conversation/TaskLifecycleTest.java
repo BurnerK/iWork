@@ -192,6 +192,7 @@ class TaskLifecycleTest {
                             () -> {
                                 lateToolStarted.release();
                                 releaseLateTool.acquireUninterruptibly();
+                                Thread.interrupted();
                                 return Map.of("hasMore", false);
                             });
                     call.finish(true);
