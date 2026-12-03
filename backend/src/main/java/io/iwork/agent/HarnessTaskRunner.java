@@ -15,6 +15,7 @@ import io.iwork.prompts.IWorkPrompts;
 import io.opentelemetry.api.trace.Tracer;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -150,6 +151,7 @@ public class HarnessTaskRunner implements TaskRunner {
                     RuntimeContext.builder()
                             .userId(input.caller().id())
                             .sessionId(input.conversationId())
+                            .put(TurnCompaction.USAGE_START, new AtomicInteger(-1))
                             .build();
             var message =
                     Msg.builder()

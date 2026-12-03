@@ -15,6 +15,7 @@ import io.iwork.prompts.IWorkPrompts;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
@@ -200,7 +201,8 @@ public class ConversationContext {
             next.addAll(candidate.getContext());
             if (GovernedModel.inputBytes(next, request.tools()) <= byteLimit) {
                 apply(runtime.getAgentState(), candidate);
-                runtime.put(TurnCompaction.USAGE_START, next.size());
+                AtomicInteger boundary = runtime.get(TurnCompaction.USAGE_START);
+                if (boundary != null) boundary.set(next.size());
                 summaryState(input, "COMPACTED");
                 return new ReasoningInput(next, request.tools(), request.options());
             }
