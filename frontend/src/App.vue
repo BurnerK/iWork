@@ -143,7 +143,9 @@ async function navigate(focusHeading = true) {
   }
   if (
     route.name === 'login' ||
-    (['admin', 'admin-models', 'admin-search', 'admin-fetch', 'admin-diagnostics'].includes(String(route.name)) &&
+    (['admin', 'admin-models', 'admin-search', 'admin-fetch', 'admin-diagnostics'].includes(
+      String(route.name)
+    ) &&
       user.value.role !== 'ADMIN')
   ) {
     await router.replace('/conversations')
@@ -682,7 +684,9 @@ onUnmounted(() => document.removeEventListener('click', dismissAccountMenu, true
         </ul>
       </section>
       <SearchSettingsPanel
-        v-else-if="user?.role === 'ADMIN' && ['admin-search', 'admin-fetch'].includes(String(route.name))"
+        v-else-if="
+          user?.role === 'ADMIN' && ['admin-search', 'admin-fetch'].includes(String(route.name))
+        "
         :key="String(route.name)"
         :fetch-mode="route.name === 'admin-fetch'"
       />

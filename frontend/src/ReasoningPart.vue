@@ -49,7 +49,12 @@ async function toggle() {
     >
       {{ label }} <span aria-hidden="true" class="chevron"></span>
     </button>
-    <div :id="contentId" class="reasoning-fold" :class="{ expanded }" :inert="expanded ? undefined : true">
+    <div
+      :id="contentId"
+      class="reasoning-fold"
+      :class="{ expanded }"
+      :inert="expanded ? undefined : true"
+    >
       <div class="reasoning-clip">
         <div
           ref="viewport"
