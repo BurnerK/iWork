@@ -126,7 +126,8 @@ public interface TaskRunner {
             String partialReply,
             ReplyDelta replyDelta,
             Consumer<ToolProgress> toolProgress,
-            PendingInputs pending, java.util.concurrent.atomic.AtomicReference<Runnable> saveContext) {
+            PendingInputs pending,
+            java.util.concurrent.atomic.AtomicReference<Runnable> saveContext) {
         public Input(
                 String taskId,
                 String conversationId,
@@ -149,7 +150,8 @@ public interface TaskRunner {
                     partialReply,
                     replyDelta,
                     toolProgress,
-                    new PendingInputs(),new java.util.concurrent.atomic.AtomicReference<>());
+                    new PendingInputs(),
+                    new java.util.concurrent.atomic.AtomicReference<>());
         }
 
         public String prompt() {

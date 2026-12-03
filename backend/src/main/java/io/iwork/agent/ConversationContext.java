@@ -139,7 +139,8 @@ public class ConversationContext {
                         || !pending.firstEntry().getKey().equals(result.getId())
                         || !pending.remove(result.getId()).equals(result.getName())
                         || result.isSuspended()
-                        || result.getState() == ToolResultState.RUNNING) return false;
+                        || result.getState() == ToolResultState.RUNNING
+                        || result.getState() == ToolResultState.INTERRUPTED) return false;
             } else {
                 if (!pending.isEmpty()
                         || (message.getRole() != MsgRole.USER
@@ -151,9 +152,20 @@ public class ConversationContext {
                             || call.getId() == null
                             || !grants.contains("tool/" + call.getName())
                             || pending.put(call.getId(), call.getName()) != null) return false;
-                    if ("read_task_material".equals(call.getName())
-                            && !grants.contains("material/" + call.getInput().get("materialId")))
-                        return false;
+                    if ("read_task_material".equals(call.getName())) {
+                        var material = call.getInput().get("materialId");
+                        if (material == null && call.getContent() != null) {
+                            try {
+                                material =
+                                        JSON.readTree(call.getContent())
+                                                .path("materialId")
+                                                .asString();
+                            } catch (tools.jackson.core.JacksonException malformed) {
+                                return false;
+                            }
+                        }
+                        if (!grants.contains("material/" + material)) return false;
+                    }
                 }
             }
         }
@@ -345,38 +357,47 @@ public class ConversationContext {
 
     public void save(TaskRunner.Input input, AgentState state, Set<String> grants) {
         var digest = digest();
-        long[] through = {0};
+        TaskAttempts.CompletedMessage[] last = {null};
         attempts.forEachCompletedMessage(
                 input.caller().id(),
                 input.conversationId(),
                 message -> {
-                    through[0] = message.id();
+                    last[0] = message;
                     add(digest, message);
                 });
+        var messages = new ArrayList<Msg>();
+        for (var message : state.getContext()) {
+            var blocks =
+                    message.getContent().stream()
+                            .filter(block -> !(block instanceof ThinkingBlock))
+                            .toList();
+            if (!blocks.isEmpty())
+                messages.add(
+                        Msg.builder()
+                                .id(message.getId())
+                                .role(message.getRole())
+                                .name(message.getName())
+                                .content(blocks)
+                                .build());
+        }
+        if (last[0] == null
+                || !"assistant".equals(last[0].role())
+                || messages.isEmpty()
+                || messages.getLast().getRole() != MsgRole.ASSISTANT
+                || !completeHistory(messages, grants)) return;
+        if (!last[0].content().equals(messages.getLast().getTextContent()))
+            messages.set(
+                    messages.size() - 1,
+                    Msg.builder()
+                            .name("assistant")
+                            .role(MsgRole.ASSISTANT)
+                            .textContent(last[0].content())
+                            .build());
         var portable =
                 AgentState.builder()
                         .userId(input.caller().id())
                         .sessionId(input.conversationId())
-                        .context(
-                                state.getContext().stream()
-                                        .map(
-                                                message ->
-                                                        Msg.builder()
-                                                                .id(message.getId())
-                                                                .role(message.getRole())
-                                                                .name(message.getName())
-                                                                .content(
-                                                                        message
-                                                                                .getContent()
-                                                                                .stream()
-                                                                                .filter(
-                                                                                        block ->
-                                                                                                !(block
-                                                                                                        instanceof
-                                                                                                        ThinkingBlock))
-                                                                                .toList())
-                                                                .build())
-                                        .toList())
+                        .context(messages)
                         .summary(state.getSummary())
                         .build();
         String encoded =
@@ -394,7 +415,7 @@ public class ConversationContext {
                 input.taskId(),
                 input.caller().id(),
                 input.conversationId(),
-                through[0],
+                last[0].id(),
                 hex(digest.digest()),
                 encoded,
                 hash(encoded),
