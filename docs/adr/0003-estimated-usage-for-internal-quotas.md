@@ -20,6 +20,12 @@
 
 可以延后核算未知费用，但供应商可能一直不补报。长期冻结预占会让内部用户无法使用余额，因此选择在收尾时释放。
 
+## 编排与用量参数的来源
+
+每次请求最多生成 2048 tokens，预占按输入的 UTF-8 字节数加 512 个协议余量 tokens，再加输出上限计价。120 秒期限适用于单个请求。SDK 的 `maxRetries(1)` 表示每次订阅只尝试一次，由 iWork 在重新鉴权、预占之后发起下一次订阅。这些值用于限制一次请求的金额与资源消耗。[最初的计量契约](https://github.com/BurnerK/iWork/blob/117d0e8e4c19e7a4e51f7b9e74099ecbc201aa3b/docs/issue-14-design.md)
+
+临时故障最多重试 3 次，依次等待 2、4、8 秒。明确的输入溢出最多压缩恢复一次。补充输入与后续输入分别排队，每次消费一条，使用各自的轮次边界。[Pi 默认值](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/settings-defaults.ts) · [退避计算](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/ai/src/utils/retry.ts) · [输入队列](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/agent/src/agent-loop.ts)
+
 ## 影响
 
 ### 积极影响
