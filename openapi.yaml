@@ -288,6 +288,74 @@ paths:
       security:
       - csrf: []
         session: []
+  /api/admin/search-settings:
+    get:
+      tags:
+      - 联网搜索
+      summary: GET /api/admin/search-settings
+      operationId: get_api_admin_search_settings
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                required:
+                - data
+                - error
+                - success
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/io.iwork.model.SearchSettingsService.View"
+                  error:
+                    type: string
+                    nullable: true
+                  success:
+                    type: boolean
+                    enum:
+                    - true
+        default:
+          $ref: "#/components/responses/ApiError"
+      security:
+      - session: []
+    put:
+      tags:
+      - 联网搜索
+      summary: PUT /api/admin/search-settings
+      operationId: put_api_admin_search_settings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/io.iwork.model.SearchSettingsService.Change"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                required:
+                - data
+                - error
+                - success
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/io.iwork.model.SearchSettingsService.View"
+                  error:
+                    type: string
+                    nullable: true
+                  success:
+                    type: boolean
+                    enum:
+                    - true
+        default:
+          $ref: "#/components/responses/ApiError"
+      security:
+      - csrf: []
+        session: []
   /api/admin/tasks:
     get:
       tags:
@@ -3367,6 +3435,30 @@ components:
           type: string
         locked:
           type: boolean
+    io.iwork.model.SearchSettingsService.Change:
+      type: object
+      properties:
+        apiKey:
+          type: string
+        instanceUrl:
+          type: string
+        provider:
+          type: string
+        revision:
+          type: integer
+          format: int64
+    io.iwork.model.SearchSettingsService.View:
+      type: object
+      properties:
+        hasKey:
+          type: boolean
+        instanceUrl:
+          type: string
+        provider:
+          type: string
+        revision:
+          type: integer
+          format: int64
     org.springframework.http.codec.ServerSentEventJava.lang.String:
       type: object
     org.springframework.security.web.csrf.CsrfToken:

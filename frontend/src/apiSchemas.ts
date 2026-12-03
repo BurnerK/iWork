@@ -20,7 +20,7 @@ const material = named.extend({ byteSize: number })
 const publishedVersion = z.object({ versionId: text, title: text, versionNumber: number })
 export const toolProgress = z.object({
   id: text,
-  name: z.enum(['read_task_material', 'prepare_document', 'read_document_version']),
+  name: z.enum(['web_search', 'read_task_material', 'prepare_document', 'read_document_version']),
   materialLabel: nullableText.optional(),
   summary: nullableText.optional(),
   status: z.enum(['RUNNING', 'COMPLETED', 'FAILED']),
@@ -176,6 +176,15 @@ const routes: [RegExp, z.ZodType, z.ZodType?][] = [
   [/^models$/, z.array(model)],
   [/^admin\/models$/, z.array(adminModel), adminModel],
   [/^admin\/models\/[^/]+$/, adminModel],
+  [
+    /^admin\/search-settings$/,
+    z.object({
+      revision: number.int().nonnegative(),
+      provider: z.enum(['', 'serper', 'tavily', 'searxng', 'keenable']),
+      instanceUrl: text,
+      hasKey: flag,
+    }),
+  ],
   [/^admin\/model-settings$/, settings],
   [/^agents$/, page(agent), agent],
   [/^agents\/[^/]+$/, agent],

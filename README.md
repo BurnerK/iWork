@@ -38,3 +38,18 @@ npm run dev
 ## 许可证
 
 iWork 的原创代码采用 [Apache License 2.0](LICENSE)。随仓库分发的第三方图标适用其[随附许可证](frontend/public/assets/icons/LICENSE)。
+
+### 联网搜索
+
+管理员可在「联网搜索」页面选择服务商，配置实例地址及密钥。保存后对新任务生效，密钥加密保存。首次保存前使用部署环境的配置。
+
+在开发环境的 `.env.development` 或 Compose 的 `.env` 中设置以下变量，重启后端（Compose 部署重新创建 app 容器）后生效。每次部署选用一家服务。留空 `IWORK_SEARCH_PROVIDER` 即关闭工具。
+
+| IWORK_SEARCH_PROVIDER | 所需配置 |
+| --- | --- |
+| `serper` | `IWORK_SERPER_API_KEY` |
+| `searxng` | `IWORK_SEARXNG_URL` 填实例根地址，实例须启用 JSON 搜索。若网关要求 X-API-Key，再填 `IWORK_SEARXNG_API_KEY` |
+| `tavily` | `IWORK_TAVILY_API_KEY` |
+| `keenable` | 默认使用公开接口，也可填 `IWORK_KEENABLE_API_KEY` 使用认证接口 |
+
+任务模型可以调用 `web_search`，将搜索词发送给选定服务，获取最多五条标题、网址和摘要。

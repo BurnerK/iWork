@@ -101,6 +101,45 @@ class ModelConfigurationTest {
         }
     }
 
+    private void verifySearchSettings(Browser admin, Browser ordinary) throws Exception {
+        String path = "/api/admin/search-settings";
+        String body =
+                json.writeValueAsString(
+                        Map.of(
+                                "revision",
+                                0,
+                                "provider",
+                                "tavily",
+                                "apiKey",
+                                "synthetic-search-secret"));
+        assertThat(ordinary.request("GET", path, null, false).statusCode()).isEqualTo(403);
+        assertThat(ordinary.request("PUT", path, body, true).statusCode()).isEqualTo(403);
+        var saved = admin.request("PUT", path, body, true);
+        assertThat(saved.statusCode()).isEqualTo(200);
+        assertThat(saved.body()).doesNotContain("synthetic-search-secret");
+        assertThat(json.readTree(saved.body()).path("hasKey").asBoolean()).isTrue();
+        assertThat(
+                        db.queryForObject(
+                                "SELECT encrypted_key FROM web_search_settings WHERE id=1",
+                                String.class))
+                .isNotBlank()
+                .doesNotContain("synthetic-search-secret");
+        assertThat(admin.request("PUT", path, body, true).statusCode()).isEqualTo(409);
+        assertThat(
+                        admin.request("PUT", path, "{\"revision\":1,\"provider\":\"serper\"}", true)
+                                .statusCode())
+                .isEqualTo(400);
+        var kept = admin.request("PUT", path, "{\"revision\":1,\"provider\":\"tavily\"}", true);
+        assertThat(json.readTree(kept.body()).path("hasKey").asBoolean()).isTrue();
+        assertThat(
+                        admin.request("PUT", path, "{\"revision\":2,\"provider\":\"\"}", true)
+                                .statusCode())
+                .isEqualTo(200);
+        var disabled = json.readTree(admin.request("GET", path, null, false).body());
+        assertThat(disabled.path("hasKey").asBoolean()).isFalse();
+        assertThat(disabled.path("provider").asString()).isEmpty();
+    }
+
     @Test
     @org.junit.jupiter.api.DisplayName("Administrator saves model without returning credentials")
     void administratorSavesModelWithoutReturningCredentials() throws Exception {
@@ -173,6 +212,7 @@ class ModelConfigurationTest {
                 true);
         ordinary.login("model-user", "Model-user-password");
         ordinary.csrf();
+        verifySearchSettings(admin, ordinary);
         assertThat(ordinary.request("GET", "/api/models", null, false).body()).isEqualTo("[]");
         assertThat(
                         admin.request(

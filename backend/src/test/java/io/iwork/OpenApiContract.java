@@ -45,6 +45,7 @@ final class OpenApiContract {
                     Map.entry("material-controller", "资料"),
                     Map.entry("document-controller", "文档成果"),
                     Map.entry("parsing-controller", "资料解析"),
+                    Map.entry("search-settings-controller", "联网搜索"),
                     Map.entry("model-controller", "模型与预算"),
                     Map.entry("model-usage-controller", "模型调用记录"));
 

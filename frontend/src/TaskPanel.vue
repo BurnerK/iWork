@@ -183,6 +183,14 @@ const labels: Record<string, string> = {
 function toolLabel(tool: ToolProgress, taskStatus: string) {
   const status = tool.status === 'RUNNING' && taskStatus !== 'RUNNING' ? 'STOPPED' : tool.status
   const summary = tool.summary && tool.status === 'COMPLETED' ? ` · ${tool.summary}` : ''
+  if (tool.name === 'web_search') {
+    return {
+      RUNNING: '正在联网搜索',
+      COMPLETED: '联网搜索完成',
+      FAILED: '联网搜索失败',
+      STOPPED: '联网搜索已中止',
+    }[status]
+  }
   if (tool.name === 'prepare_document') {
     return (
       {

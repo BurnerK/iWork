@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 public class HarnessTaskRunner implements TaskRunner {
     private final GovernedModel models;
     private final ModelCallLedger ledger;
+    private final SearchSettingsService searchSettings;
     private final Path workspace;
     private final io.iwork.sandbox.MaterialParsing parsing;
     private final io.iwork.artifacts.DocumentService documents;
@@ -34,10 +35,12 @@ public class HarnessTaskRunner implements TaskRunner {
             ModelCallLedger ledger,
             io.iwork.sandbox.MaterialParsing parsing,
             io.iwork.artifacts.DocumentService documents,
+            SearchSettingsService searchSettings,
             ConversationContext conversations,
             @Qualifier("studioTracer") ObjectProvider<Tracer> tracing,
             @Value("${iwork.files-directory}") Path root) {
         this.conversations = conversations;
+        this.searchSettings = searchSettings;
         this.documents = documents;
         this.parsing = parsing;
         this.models = models;
@@ -68,6 +71,8 @@ public class HarnessTaskRunner implements TaskRunner {
             toolkit.registerTool(documentTools);
         if (!preparedDocument && documents.baseVersion(input) != null)
             toolkit.registerTool(documentTools.new SourceTools());
+        var webSearch = searchSettings.forTask();
+        if (webSearch.enabled()) toolkit.registerTool(webSearch.new Tools(input));
         var allowedTools = java.util.Set.copyOf(toolkit.getToolNames());
         var prepared = conversations.load(input);
         var store = new InMemoryAgentStateStore();

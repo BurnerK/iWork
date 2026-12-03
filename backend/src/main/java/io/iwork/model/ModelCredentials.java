@@ -94,6 +94,10 @@ class ModelCredentials {
 
     String encrypt(String modelId, String url, String key) {
         httpsUrl(url, 400);
+        return encryptBound(modelId, url, key);
+    }
+
+    String encryptBound(String modelId, String url, String key) {
         var nonce = new byte[NONCE_BYTES];
         random.nextBytes(nonce);
         try {
@@ -113,6 +117,10 @@ class ModelCredentials {
 
     String decrypt(String modelId, String url, String encoded) {
         httpsUrl(url, 503);
+        return decryptBound(modelId, url, encoded);
+    }
+
+    String decryptBound(String modelId, String url, String encoded) {
         try {
             var envelope = Base64.getDecoder().decode(encoded);
             if (envelope.length <= NONCE_BYTES + 16)

@@ -78,6 +78,8 @@ export async function fetchApi(
 export function errorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return '操作失败，请重试。'
   const messages: Record<string, string> = {
+    invalid_search_settings: '请检查服务商、实例地址和密钥。',
+    search_settings_changed: '其他管理员已更新设置，请重新加载。',
     invalid_response: '服务器返回了无法识别的响应，请稍后重试。',
     document_source_required: '本次任务没有成功读取来源正文，未保存新版本。',
     model_failed: '模型调用失败，供应商用量以已记录依据核算，仍可能待核实。',
