@@ -99,11 +99,7 @@ it('waits for an in-flight upload before accepting the task input', async () => 
     return Promise.resolve(
       apiResponse(
         JSON.stringify(
-          url === '/api/models'
-            ? [{ id: 'model', name: '模型' }]
-            : url.includes('/documents')
-              ? []
-              : { items: [], hasMore: false }
+          url === '/api/models' ? [{ id: 'model', name: '模型' }] : { items: [], hasMore: false }
         )
       )
     )
@@ -116,7 +112,6 @@ it('waits for an in-flight upload before accepting the task input', async () => 
   const file = new File(['source'], 'source.txt')
   Object.defineProperty(panel.get('input[type=file]').element, 'files', { value: [file] })
   await panel.get('input[type=file]').trigger('change')
-  await panel.get('form[aria-label="上传资料"]').trigger('submit')
   await flushPromises()
   const form = panel.get('form[aria-label="提交任务"]')
   expect(form.get('button[type=submit]').attributes('disabled')).toBeDefined()
@@ -127,9 +122,18 @@ it('waits for an in-flight upload before accepting the task input', async () => 
   ).toBe(false)
   finish(apiResponse('{"id":"saved","name":"source.txt","byteSize":6}'))
   await flushPromises()
+  expect(form.get('[aria-label="已选资料"]').text()).toContain('source.txt')
   expect(form.get('button[type=submit]').attributes('disabled')).toBeUndefined()
   panel.unmount()
 })
+const sourceVersion = {
+  id: 'artifact',
+  versionId: 'source-version',
+  title: '项目计划',
+  versionNumber: 1,
+  taskId: 'old-task',
+  byteSize: 30,
+}
 it('preserves explicit document output when retrying an uncertain request', async () => {
   localStorage.clear()
   const bodies: string[] = []
@@ -139,6 +143,8 @@ it('preserves explicit document output when retrying an uncertain request', asyn
       if (url.split('?')[0]?.endsWith('/tasks'))
         return Promise.resolve(apiResponse(JSON.stringify(emptyTaskPage)))
       if (url.endsWith('/csrf')) return Promise.resolve(apiResponse('{"token":"proof"}'))
+      if (url === '/api/document-versions/source-version')
+        return Promise.resolve(apiResponse(JSON.stringify({ ...sourceVersion, markdown: '正文' })))
       if (init?.method === 'POST') {
         bodies.push(String(init.body))
         return Promise.reject(new TypeError('lost'))
@@ -146,27 +152,26 @@ it('preserves explicit document output when retrying an uncertain request', asyn
       return Promise.resolve(
         apiResponse(
           JSON.stringify(
-            url === '/api/models'
-              ? [{ id: 'model', name: '模型' }]
-              : url.includes('/documents')
-                ? []
-                : { items: [], hasMore: false }
+            url === '/api/models' ? [{ id: 'model', name: '模型' }] : { items: [], hasMore: false }
           )
         )
       )
     })
   )
-  let panel = mount(TaskPanel, { props: { conversationId: 'document', ownerId: 'owner' } })
+  let panel = mount(TaskPanel, {
+    props: { conversationId: 'document', ownerId: 'owner', initialVersionId: 'source-version' },
+  })
   await flushPromises()
   await panel.get('#task-model').setValue('model')
-  await panel.get('#task-output').setValue('DOCUMENT')
+  await panel.get('p[role=status] button').trigger('click')
+  expect(panel.text()).toContain('成果形式为 Markdown 文档')
   await panel.get('textarea').setValue('生成文档')
   await panel.get('form[aria-label="提交任务"]').trigger('submit')
   await flushPromises()
   panel.unmount()
   panel = mount(TaskPanel, { props: { conversationId: 'document', ownerId: 'owner' } })
   await flushPromises()
-  expect((panel.get('#task-output').element as HTMLSelectElement).value).toBe('DOCUMENT')
+  expect(panel.text()).toContain('成果形式为 Markdown 文档')
   await panel.get('form[aria-label="提交任务"]').trigger('submit')
   await flushPromises()
   expect(JSON.parse(bodies[0]!).forwardedProps.outputMode).toBe('DOCUMENT')
@@ -176,14 +181,6 @@ it('preserves explicit document output when retrying an uncertain request', asyn
 })
 it('selects a personal version and preserves its source across an uncertain retry', async () => {
   localStorage.clear()
-  const version = {
-    id: 'artifact',
-    versionId: 'source-version',
-    title: '项目计划',
-    versionNumber: 1,
-    taskId: 'old-task',
-    byteSize: 30,
-  }
   const bodies: string[] = []
   vi.stubGlobal(
     'fetch',
@@ -201,11 +198,16 @@ it('selects a personal version and preserves its source across an uncertain retr
             url === '/api/models'
               ? [{ id: 'model', name: '模型' }]
               : url === '/api/document-versions/source-version'
-                ? version
+                ? { ...sourceVersion, markdown: '正文' }
                 : url === '/api/document-versions?page=0'
-                  ? { items: [version], hasMore: false }
-                  : url.includes('/documents')
-                    ? []
+                  ? { items: [sourceVersion], hasMore: false }
+                  : url === '/api/conversations/revision/documents?page=0'
+                    ? {
+                        items: [
+                          { ...sourceVersion, versionId: 'local-version', title: '会话文档' },
+                        ],
+                        hasMore: false,
+                      }
                     : { items: [], hasMore: false }
           )
         )
@@ -221,7 +223,6 @@ it('selects a personal version and preserves its source across an uncertain retr
     .find((button) => button.text() === '基于此版本修改')!
     .trigger('click')
   expect(panel.text()).toContain('基于《项目计划》版本 1 修改')
-  expect(panel.get('#task-output').attributes('disabled')).toBeDefined()
   await panel.get('#task-model').setValue('model')
   await panel.get('textarea').setValue('补充步骤')
   await panel.get('form[aria-label="提交任务"]').trigger('submit')
@@ -229,6 +230,8 @@ it('selects a personal version and preserves its source across an uncertain retr
   panel.unmount()
   panel = mount(TaskPanel, { props: { conversationId: 'revision', ownerId: 'owner' } })
   await flushPromises()
+  expect(panel.text()).toContain('基于《项目计划》版本 1 修改')
+  expect(panel.get('p[role=status] button').attributes('disabled')).toBeDefined()
   await panel.get('form[aria-label="提交任务"]').trigger('submit')
   await flushPromises()
   expect(JSON.parse(bodies[0]!).forwardedProps).toMatchObject({
