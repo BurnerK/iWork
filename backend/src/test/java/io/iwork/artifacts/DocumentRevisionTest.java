@@ -110,7 +110,8 @@ class DocumentRevisionTest {
     static class ProviderConfiguration {
         @org.springframework.context.annotation.Bean
         @org.springframework.context.annotation.Primary
-        io.agentscope.core.model.transport.HttpTransport providerFixture() {
+        io.agentscope.core.model.transport.HttpTransport providerFixture(
+                org.springframework.jdbc.core.JdbcTemplate database) {
             return new io.agentscope.core.model.transport.HttpTransport() {
                 final ObjectMapper json = new ObjectMapper();
 
@@ -204,6 +205,52 @@ class DocumentRevisionTest {
                                                                 "arguments",
                                                                 json.writeValueAsString(args)))));
                         finish = "tool_calls";
+                    }
+                    if (user.equals("截断后重试") && !prepared) {
+                        var receipts =
+                                body.path("messages")
+                                        .valueStream()
+                                        .filter(m -> "tool".equals(m.path("role").asString()))
+                                        .toList();
+                        if (receipts.isEmpty()) {
+                            var calls = new ArrayList<Map<String, Object>>();
+                            for (int index = 0; index < 2; index++)
+                                calls.add(
+                                        Map.of(
+                                                "index",
+                                                index,
+                                                "id",
+                                                "skip-" + index,
+                                                "type",
+                                                "function",
+                                                "function",
+                                                Map.of(
+                                                        "name",
+                                                        "prepare_document",
+                                                        "arguments",
+                                                        json.writeValueAsString(
+                                                                Map.of(
+                                                                        "title",
+                                                                        "截断",
+                                                                        "markdown",
+                                                                        "禁止写入")))));
+                            delta = Map.of("role", "assistant", "tool_calls", calls);
+                            finish = "length";
+                        } else {
+                            assertThat(receipts)
+                                    .extracting(m -> m.path("tool_call_id").asString())
+                                    .containsExactly("skip-0", "skip-1");
+                            assertThat(receipts)
+                                    .allSatisfy(
+                                            m ->
+                                                    assertThat(m.path("content").asString())
+                                                            .contains("output token limit"));
+                            assertThat(
+                                            database.queryForObject(
+                                                    "SELECT COUNT(*) FROM document_drafts WHERE title='截断'",
+                                                    Integer.class))
+                                    .isZero();
+                        }
                     }
                     if (user.equals("两轮思考夹具")) {
                         if (prepared)
@@ -686,6 +733,32 @@ class DocumentRevisionTest {
                                 .path("reserved")
                                 .asString())
                 .isEqualTo("0.000000");
+        String truncated = conversation(ordinary);
+        String retryTask = start(ordinary, truncated, model, null, "截断后重试");
+        await(ordinary, retryTask);
+        var retryParts =
+                json.readTree(
+                                ordinary.request("GET", "/api/tasks/" + retryTask, null, false)
+                                        .body())
+                        .path("partsSnapshot")
+                        .path("parts");
+        assertThat(
+                        retryParts
+                                .valueStream()
+                                .filter(part -> "tool".equals(part.path("kind").asString()))
+                                .count())
+                .isEqualTo(1);
+        var retriedDocuments =
+                json.readTree(
+                                ordinary.request(
+                                                "GET",
+                                                "/api/conversations/" + truncated + "/documents",
+                                                null,
+                                                false)
+                                        .body())
+                        .path("items");
+        assertThat(retriedDocuments.size()).isEqualTo(1);
+        assertThat(retriedDocuments.get(0).path("title").asString()).isEqualTo("项目计划");
     }
 
     private void recoverAdministrator() throws Exception {

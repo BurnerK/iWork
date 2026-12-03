@@ -64,6 +64,15 @@ public class GovernedModel {
 
     public abstract static class TaskModel implements Model {
         private volatile boolean displayReasoning;
+        private volatile String finishReason;
+
+        public boolean outputTruncated() {
+            return "length".equals(finishReason);
+        }
+
+        void setFinishReason(String reason) {
+            finishReason = reason;
+        }
 
         public boolean displaysReasoning() {
             return displayReasoning;
@@ -108,6 +117,7 @@ public class GovernedModel {
                                                                                             "DOCUMENT")))
                                 return Flux.error(
                                         new ApiFailure(403, "model_tools_not_authorized"));
+                            setFinishReason(null);
                             int bytes = inputBytes(messages, tools);
                             var call = ledger.begin(input, purpose, bytes);
                             try {
@@ -190,6 +200,11 @@ public class GovernedModel {
                                                 messages,
                                                 call.finalCall() ? List.of() : tools,
                                                 options)
+                                        .doOnNext(
+                                                response -> {
+                                                    if (response.getFinishReason() != null)
+                                                        setFinishReason(response.getFinishReason());
+                                                })
                                         .takeUntilOther(
                                                 Mono.delay(Duration.ofSeconds(120))
                                                         .flatMap(
