@@ -189,8 +189,9 @@ class HarnessToolBatchTest {
         run(
                 (messages, tools) -> {
                     int limit = ModelCallLedger.inputByteLimit(window);
+                    int formerEarlyCompactionThreshold = limit - limit / 4;
                     assertThat(GovernedModel.inputBytes(messages, tools))
-                            .isBetween(limit - limit / 4, limit);
+                            .isBetween(formerEarlyCompactionThreshold, limit);
                     assertThat(messages.get(1).getTextContent()).isEqualTo(nearLimit);
                     return List.of(TextBlock.builder().text("完成").build());
                 });

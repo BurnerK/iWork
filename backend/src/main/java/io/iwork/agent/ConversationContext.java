@@ -24,6 +24,11 @@ import reactor.core.publisher.Flux;
 @Service
 @EnableConfigurationProperties(CompactionSettings.class)
 public class ConversationContext {
+    private static final int SNAPSHOT_VERSION = 2;
+    private static final int MAX_CONTEXT_BYTES = 2 * 1024 * 1024;
+    private static final long HISTORY_MESSAGE_OVERHEAD_BYTES = 512;
+    private static final int MAX_SUMMARY_BYTES = 8 * 1024;
+
     private final JdbcTemplate db;
     private final TaskAttempts attempts;
     private final GovernedModel models;
@@ -74,12 +79,14 @@ public class ConversationContext {
                                                     : MsgRole.ASSISTANT)
                                     .textContent(message.content())
                                     .build();
-                    long bytes = message.content().getBytes(StandardCharsets.UTF_8).length + 512L;
+                    long bytes =
+                            message.content().getBytes(StandardCharsets.UTF_8).length
+                                    + HISTORY_MESSAGE_OVERHEAD_BYTES;
                     rebuiltBytes[0] += bytes;
-                    if (rebuiltBytes[0] <= 2 * 1024 * 1024) rebuilt.add(value);
+                    if (rebuiltBytes[0] <= MAX_CONTEXT_BYTES) rebuilt.add(value);
                     if (message.id() > mark) {
                         tailBytes[0] += bytes;
-                        if (tailBytes[0] <= 2 * 1024 * 1024) tail.add(value);
+                        if (tailBytes[0] <= MAX_CONTEXT_BYTES) tail.add(value);
                     }
                 });
         var state =
@@ -94,13 +101,13 @@ public class ConversationContext {
                 && foundMark[0]
                 && hex(prefix.digest()).equals(snapshot.get("history_hash"))) {
             String encoded = (String) snapshot.get("context_json");
-            if (encoded.length() <= 2 * 1024 * 1024
+            if (encoded.length() <= MAX_CONTEXT_BYTES
                     && hash(encoded).equals(snapshot.get("context_hash"))) {
                 try {
                     var envelope = JSON.readTree(encoded);
                     boolean legacy = !envelope.has("version");
                     if (!legacy
-                            && (envelope.path("version").asInt() != 2
+                            && (envelope.path("version").asInt() != SNAPSHOT_VERSION
                                     || !envelope.path("grants").isArray()))
                         throw new IllegalArgumentException("Invalid context format");
                     var required = new HashSet<String>();
@@ -129,7 +136,7 @@ public class ConversationContext {
                 "UPDATE tasks SET context_state=?,context_at=CURRENT_TIMESTAMP(6) WHERE id=?",
                 snapshot == null ? "BUSINESS_HISTORY" : restored ? "RESTORED" : "SNAPSHOT_REJECTED",
                 input.taskId());
-        if ((restored ? tailBytes[0] : rebuiltBytes[0]) > 2 * 1024 * 1024)
+        if ((restored ? tailBytes[0] : rebuiltBytes[0]) > MAX_CONTEXT_BYTES)
             throw new ApiFailure(413, "context_history_limit");
         state.contextMutable().addAll(restored ? tail : rebuilt);
         summaryState(input, "NOT_NEEDED");
@@ -273,7 +280,7 @@ public class ConversationContext {
         for (int i = history.size() - 1; i >= 0; i--) {
             long chars = TurnCompaction.contentChars(history.get(i).getContent());
             if (chars == 0) continue;
-            recent += (chars + 3) / 4;
+            recent += TurnCompaction.estimateTextTokens(chars);
             if (recent >= keepTokens) {
                 while (i > 0 && history.get(i).getRole() == MsgRole.TOOL) i--;
                 return i;
@@ -316,7 +323,7 @@ public class ConversationContext {
                                             if (summary.toString()
                                                             .getBytes(StandardCharsets.UTF_8)
                                                             .length
-                                                    > 8192)
+                                                    > MAX_SUMMARY_BYTES)
                                                 throw new ApiFailure(502, "context_summary_limit");
                                         })
                                 .doOnComplete(() -> completed.set(true))
@@ -426,12 +433,12 @@ public class ConversationContext {
                 JSON.writeValueAsString(
                         Map.of(
                                 "version",
-                                2,
+                                SNAPSHOT_VERSION,
                                 "grants",
                                 grants,
                                 "state",
                                 JSON.readTree(portable.toJson())));
-        if (encoded.getBytes(StandardCharsets.UTF_8).length > 2 * 1024 * 1024) return;
+        if (encoded.getBytes(StandardCharsets.UTF_8).length > MAX_CONTEXT_BYTES) return;
         db.update(
                 "INSERT INTO conversation_contexts(task_id,owner_id,conversation_id,through_message_id,history_hash,context_json,context_hash,summary) VALUES(?,?,?,?,?,?,?,?)",
                 input.taskId(),

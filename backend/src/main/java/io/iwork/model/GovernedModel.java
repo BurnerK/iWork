@@ -25,8 +25,10 @@ import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class GovernedModel {
+    private static final int MAX_STREAM_FRAME_CHARS = 1024 * 1024;
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(120);
     public static final ExecutionConfig EXECUTION =
-            ExecutionConfig.builder().maxAttempts(1).timeout(Duration.ofSeconds(120)).build();
+            ExecutionConfig.builder().maxAttempts(1).timeout(REQUEST_TIMEOUT).build();
     private final ModelCallLedger ledger;
     private final HttpTransport transport;
     private final ModelCredentials credentials;
@@ -205,7 +207,7 @@ public class GovernedModel {
                                         };
                                 var options =
                                         GenerateOptions.builder()
-                                                .maxTokens(ModelCallLedger.MAX_OUTPUT)
+                                                .maxTokens(ModelCallLedger.MAX_OUTPUT_TOKENS)
                                                 .executionConfig(EXECUTION)
                                                 .build();
                                 var upstream =
@@ -228,7 +230,7 @@ public class GovernedModel {
                                                         setFinishReason(response.getFinishReason());
                                                 })
                                         .takeUntilOther(
-                                                Mono.delay(Duration.ofSeconds(120))
+                                                Mono.delay(REQUEST_TIMEOUT)
                                                         .flatMap(
                                                                 value ->
                                                                         Mono.error(
@@ -342,7 +344,7 @@ public class GovernedModel {
             ledger.retain(() -> ledger.complete(id));
             return raw;
         }
-        if (raw.length() > 1048576) throw new ApiFailure(502, "model_output_limit");
+        if (raw.length() > MAX_STREAM_FRAME_CHARS) throw new ApiFailure(502, "model_output_limit");
         var chunk = json.readTree(raw);
         if (chunk.hasNonNull("error")) {
             if (contextOverflow(chunk.path("error"))) throw new ProviderContextOverflow();

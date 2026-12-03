@@ -32,6 +32,7 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 @org.springframework.core.annotation.Order(0)
 public class TaskService implements ApplicationRunner {
+    private static final int MAX_INPUT_LENGTH = 20_000;
     private static final int MAX_REPLY_LENGTH = 200000;
 
     private static final int QUEUE_SUMMARY_LENGTH = 160;
@@ -941,7 +942,7 @@ public class TaskService implements ApplicationRunner {
                 || agentId == null && (modelId == null || !modelId.matches("[a-fA-F0-9-]{36}"))
                 || message == null
                 || message.isBlank()
-                || message.length() > 20000) throw new ApiFailure(400, "invalid_task");
+                || message.length() > MAX_INPUT_LENGTH) throw new ApiFailure(400, "invalid_task");
         if (materialIds.size() > 5
                 || new HashSet<>(materialIds).size() != materialIds.size()
                 || materialIds.stream()
@@ -1395,7 +1396,7 @@ public class TaskService implements ApplicationRunner {
     }
 
     public void offerInput(Caller caller, String id, TaskRunner.InputKind kind, String text) {
-        if (kind == null || text == null || text.isBlank() || text.length() > 20000)
+        if (kind == null || text == null || text.isBlank() || text.length() > MAX_INPUT_LENGTH)
             throw new ApiFailure(400, "invalid_task");
         tx.executeWithoutResult(
                 status -> {

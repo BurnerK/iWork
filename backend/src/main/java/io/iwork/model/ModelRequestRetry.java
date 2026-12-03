@@ -14,6 +14,9 @@ import reactor.core.publisher.SynchronousSink;
 import reactor.util.retry.Retry;
 
 final class ModelRequestRetry {
+    private static final int MAX_TRANSIENT_RETRIES = 3;
+    private static final Duration INITIAL_BACKOFF = Duration.ofSeconds(2);
+
     private final StringBuilder published = new StringBuilder();
     private boolean replayable = true;
     private int prefix;
@@ -37,7 +40,7 @@ final class ModelRequestRetry {
     private Flux<ChatResponse> withTransientRetries(Flux<ChatResponse> attempt) {
         return Flux.defer(() -> consume(attempt))
                 .retryWhen(
-                        Retry.backoff(3, Duration.ofSeconds(2))
+                        Retry.backoff(MAX_TRANSIENT_RETRIES, INITIAL_BACKOFF)
                                 .jitter(0)
                                 .filter(error -> replayable && transientFailure(error))
                                 .onRetryExhaustedThrow((policy, signal) -> signal.failure()));

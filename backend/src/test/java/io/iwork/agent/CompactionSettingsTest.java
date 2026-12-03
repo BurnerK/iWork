@@ -22,11 +22,16 @@ class CompactionSettingsTest {
                                                         "25")))
                         .bind("iwork.compaction", CompactionSettings.class)
                         .get();
-        assertThat(settings.forModel("default").shouldCompact(32000 - 16384, 32000)).isFalse();
-        assertThat(settings.forModel("default").shouldCompact(32001 - 16384, 32000)).isTrue();
+        int window = 32_000;
+        int defaultThreshold = window - 16_384;
+        assertThat(settings.forModel("default").shouldCompact(defaultThreshold, window)).isFalse();
+        assertThat(settings.forModel("default").shouldCompact(defaultThreshold + 1, window))
+                .isTrue();
         var small = settings.forModel("small");
-        assertThat(small.shouldCompact(7680, 8192)).isFalse();
-        assertThat(small.shouldCompact(7681, 8192)).isTrue();
+        int smallWindow = 8_192;
+        int smallThreshold = smallWindow - 512;
+        assertThat(small.shouldCompact(smallThreshold, smallWindow)).isFalse();
+        assertThat(small.shouldCompact(smallThreshold + 1, smallWindow)).isTrue();
         assertThat(small.keepRecentTokens()).isEqualTo(20000);
         assertThat(settings.forModel("other").reserveTokens()).isEqualTo(16384);
         assertThat(settings.forModel("other").keepRecentTokens()).isEqualTo(25);

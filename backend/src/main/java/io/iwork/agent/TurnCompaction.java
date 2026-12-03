@@ -19,6 +19,8 @@ import reactor.core.scheduler.Schedulers;
 record TurnCompaction(
         ConversationContext conversations, TaskRunner.Input task, GovernedModel.TaskModel model)
         implements MiddlewareBase {
+    private static final int UTF16_UNITS_PER_TOKEN = 4;
+    private static final int ESTIMATED_IMAGE_UTF16_UNITS = 4_800;
     static final String USAGE_START = "iwork.contextUsageStart";
 
     @Override
@@ -70,9 +72,13 @@ record TurnCompaction(
                                     && !request.tools().isEmpty()
                             ? JsonUtils.getJsonCodec().toJson(request.tools()).length()
                             : 0;
-            trailing += (contentChars(message.getContent()) + toolChars + 3) / 4;
+            trailing += estimateTextTokens(contentChars(message.getContent()) + toolChars);
         }
         return trailing;
+    }
+
+    static long estimateTextTokens(long utf16Units) {
+        return Math.ceilDiv(utf16Units, UTF16_UNITS_PER_TOKEN);
     }
 
     static long contentChars(List<ContentBlock> content) {
@@ -82,7 +88,7 @@ record TurnCompaction(
                 chars += text.getText().length();
             else if (block instanceof ThinkingBlock thought && thought.getThinking() != null)
                 chars += thought.getThinking().length();
-            else if (block instanceof ImageBlock) chars += 4800;
+            else if (block instanceof ImageBlock) chars += ESTIMATED_IMAGE_UTF16_UNITS;
             else if (block instanceof ToolResultBlock result)
                 chars += contentChars(result.getOutput());
             else if (block instanceof ToolUseBlock call) {
