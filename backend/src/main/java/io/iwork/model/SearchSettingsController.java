@@ -5,7 +5,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/api/admin/search-settings")
+@RequestMapping("/api/admin")
 class SearchSettingsController {
     private final SearchSettingsService service;
 
@@ -13,15 +13,27 @@ class SearchSettingsController {
         this.service = service;
     }
 
-    @GetMapping
+    @GetMapping("/search-settings")
     SearchSettingsService.View settings(@AuthenticationPrincipal Caller caller) {
-        return service.view(caller);
+        return service.view(caller, SearchSettingsService.Kind.SEARCH);
     }
 
-    @PutMapping
+    @PutMapping("/search-settings")
     SearchSettingsService.View save(
             @AuthenticationPrincipal Caller caller,
             @RequestBody SearchSettingsService.Change input) {
-        return service.save(caller, input);
+        return service.save(caller, input, SearchSettingsService.Kind.SEARCH);
+    }
+
+    @GetMapping("/fetch-settings")
+    SearchSettingsService.View fetchSettings(@AuthenticationPrincipal Caller caller) {
+        return service.view(caller, SearchSettingsService.Kind.FETCH);
+    }
+
+    @PutMapping("/fetch-settings")
+    SearchSettingsService.View saveFetch(
+            @AuthenticationPrincipal Caller caller,
+            @RequestBody SearchSettingsService.Change input) {
+        return service.save(caller, input, SearchSettingsService.Kind.FETCH);
     }
 }

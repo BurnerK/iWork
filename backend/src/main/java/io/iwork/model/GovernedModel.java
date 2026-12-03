@@ -90,6 +90,7 @@ public class GovernedModel {
                                                     tool ->
                                                             !purpose.equals("MAIN")
                                                                     || !Set.of(
+                                                                                    "web_fetch",
                                                                                     "web_search",
                                                                                     "read_task_material",
                                                                                     "prepare_document",

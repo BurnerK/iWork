@@ -114,6 +114,64 @@ class ModelConfigurationTest {
                                 "synthetic-search-secret"));
         assertThat(ordinary.request("GET", path, null, false).statusCode()).isEqualTo(403);
         assertThat(ordinary.request("PUT", path, body, true).statusCode()).isEqualTo(403);
+        String fetch = "/api/admin/fetch-settings";
+        assertThat(ordinary.request("PUT", fetch, body, true).statusCode()).isEqualTo(403);
+        assertThat(
+                        admin.request("PUT", fetch, body.replace("tavily", "firecrawl"), true)
+                                .statusCode())
+                .isEqualTo(200);
+        assertThat(admin.request("GET", fetch, null, false).body())
+                .contains("firecrawl")
+                .doesNotContain("synthetic-search-secret");
+        assertThat(
+                        admin.request(
+                                        "PUT",
+                                        fetch,
+                                        "{\"provider\":\"builtin\",\"revision\":1}",
+                                        true)
+                                .statusCode())
+                .isEqualTo(200);
+        var builtin = json.readTree(admin.request("GET", fetch, null, false).body());
+        assertThat(builtin.path("provider").asString()).isEqualTo("builtin");
+        assertThat(builtin.path("hasKey").asBoolean()).isFalse();
+        assertThat(admin.request("PUT", path, body.replace("tavily", "builtin"), true).statusCode())
+                .isEqualTo(400);
+        String networkChange =
+                json.writeValueAsString(
+                        Map.of(
+                                "revision",
+                                2,
+                                "provider",
+                                "builtin",
+                                "internalNetworks",
+                                "10.23.45.0/24\nfd12:abcd::/64"));
+        assertThat(
+                        admin.request(
+                                        "PUT",
+                                        fetch,
+                                        networkChange.replace("10.23.45.0/24", "invalid"),
+                                        true)
+                                .statusCode())
+                .isEqualTo(400);
+        assertThat(admin.request("PUT", fetch, networkChange, true).statusCode()).isEqualTo(200);
+        assertThat(
+                        json.readTree(admin.request("GET", fetch, null, false).body())
+                                .path("internalNetworks")
+                                .asString())
+                .isEqualTo("10.23.45.0/24,fd12:abcd::/64");
+        assertThat(
+                        admin.request(
+                                        "PUT",
+                                        fetch,
+                                        "{\"revision\":3,\"provider\":\"builtin\",\"internalNetworks\":\"\"}",
+                                        true)
+                                .statusCode())
+                .isEqualTo(200);
+        assertThat(
+                        json.readTree(admin.request("GET", fetch, null, false).body())
+                                .path("internalNetworks")
+                                .asString())
+                .isEmpty();
         var saved = admin.request("PUT", path, body, true);
         assertThat(saved.statusCode()).isEqualTo(200);
         assertThat(saved.body()).doesNotContain("synthetic-search-secret");

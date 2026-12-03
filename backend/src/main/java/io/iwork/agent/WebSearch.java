@@ -18,8 +18,6 @@ public class WebSearch {
     private final String provider;
     private final URI endpoint;
     private final String key;
-    private static final HttpClient client =
-            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
     public WebSearch(ObjectMapper json, String provider, String searxngUrl, String key) {
         this.json = json;
@@ -57,6 +55,17 @@ public class WebSearch {
     public class Tools {
         private final TaskRunner.Input input;
 
+        private final Set<String> snippetSources = new LinkedHashSet<>();
+
+        String sourceNote() {
+            return snippetSources.isEmpty()
+                    ? ""
+                    : "\n\n仅取得搜索摘要，未核实网页正文。摘要来源：\n"
+                            + String.join(
+                                    "\n",
+                                    snippetSources.stream().map(url -> "- <" + url + ">").toList());
+        }
+
         Tools(TaskRunner.Input input) {
             this.input = input;
         }
@@ -65,7 +74,10 @@ public class WebSearch {
         public List<Map<String, String>> search(
                 @ToolParam(name = "query", description = ToolDescriptions.WebSearch.QUERY)
                         String query) {
-            return input.observeTool("web_search", null, () -> execute(query));
+            var results = input.observeTool("web_search", null, () -> execute(query));
+            for (var row : results)
+                if (!row.get("snippet").isBlank()) snippetSources.add(row.get("url"));
+            return results;
         }
     }
 
@@ -100,31 +112,7 @@ public class WebSearch {
 
     List<Map<String, String>> execute(String query) {
         var request = request(query);
-        try {
-            var bytes = new java.io.ByteArrayOutputStream();
-            var response =
-                    client.send(
-                            request,
-                            info ->
-                                    HttpResponse.BodySubscribers.ofByteArrayConsumer(
-                                            chunk ->
-                                                    chunk.ifPresent(
-                                                            data -> {
-                                                                if (bytes.size() + data.length
-                                                                        > 4 * 1024 * 1024)
-                                                                    throw new IllegalStateException(
-                                                                            "搜索响应过大");
-                                                                bytes.writeBytes(data);
-                                                            })));
-            if (response.statusCode() / 100 != 2)
-                throw new IllegalStateException("搜索服务返回 HTTP " + response.statusCode());
-            return results(json.readTree(bytes.toByteArray()));
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("搜索已中止");
-        } catch (java.io.IOException | tools.jackson.core.JacksonException e) {
-            throw new IllegalStateException("搜索服务未返回有效响应");
-        }
+        return results(WebToolHttp.send(json, request));
     }
 
     List<Map<String, String>> results(JsonNode root) {
@@ -136,6 +124,12 @@ public class WebSearch {
             String url = row.path(serper ? "link" : "url").asString("");
             if (!(url.startsWith("https://") || url.startsWith("http://")) || url.length() > 2048)
                 continue;
+            try {
+                var source = URI.create(url);
+                if (source.getHost() == null || source.getRawUserInfo() != null) continue;
+            } catch (IllegalArgumentException invalid) {
+                continue;
+            }
             String snippet =
                     row.path(serper || provider.equals("keenable") ? "snippet" : "content")
                             .asString("");

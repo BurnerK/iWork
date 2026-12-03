@@ -12,6 +12,12 @@ public interface TaskRunner {
     record ToolProgress(
             String id, String name, String materialLabel, String status, String summary) {}
 
+    class ToolFailure extends IllegalStateException {
+        public ToolFailure(String safeMessage) {
+            super(safeMessage);
+        }
+    }
+
     interface ReplyDelta {
         void accept(String replyId, String blockId, String kind, String delta);
     }
@@ -34,7 +40,13 @@ public interface TaskRunner {
             try {
                 result = execute.get();
             } catch (RuntimeException failure) {
-                toolProgress.accept(new ToolProgress(id, name, materialLabel, "FAILED", null));
+                toolProgress.accept(
+                        new ToolProgress(
+                                id,
+                                name,
+                                materialLabel,
+                                "FAILED",
+                                failure instanceof ToolFailure ? failure.getMessage() : null));
                 throw failure;
             }
             String summary = null;

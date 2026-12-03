@@ -190,6 +190,16 @@ const labels: Record<string, string> = {
 function toolLabel(tool: ToolProgress, taskStatus: string) {
   const status = tool.status === 'RUNNING' && taskStatus !== 'RUNNING' ? 'STOPPED' : tool.status
   const summary = tool.summary && tool.status === 'COMPLETED' ? ` · ${tool.summary}` : ''
+  if (tool.name === 'web_fetch') {
+    return (
+      {
+        RUNNING: '正在读取网页',
+        COMPLETED: '网页读取完成',
+        FAILED: '网页读取失败',
+        STOPPED: '网页读取已中止',
+      }[status] + (tool.status === 'FAILED' && tool.summary ? ` · ${tool.summary}` : '')
+    )
+  }
   if (tool.name === 'web_search') {
     return {
       RUNNING: '正在联网搜索',

@@ -163,8 +163,8 @@ class ModelExecutionTest {
                             .hasMessageContaining("model_attempt_limit");
                     var tool =
                             io.agentscope.core.model.ToolSchema.builder()
-                                    .name("web_search")
-                                    .description("搜索网页")
+                                    .name("web_fetch")
+                                    .description("读取网页")
                                     .build();
                     models.forTask(input, "MAIN").stream(List.of(message), List.of(tool), null)
                             .blockLast();

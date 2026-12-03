@@ -34,6 +34,7 @@ for (const width of [390, 1280]) {
       status,
     }))
     tools.push({ id: 'search', name: 'web_search', materialLabel: '', summary: null, status: 'COMPLETED' })
+    tools.push({ id: 'fetch', name: 'web_fetch', materialLabel: '', summary: '仅允许读取公网地址', status: 'FAILED' })
     const final = `## 本次回复\n\n${paragraphs}\n\n已保存正文`
     const snapshot = {
       taskId: 'running',
@@ -197,7 +198,7 @@ for (const width of [390, 1280]) {
     await sendDelta(`## 本次回复\n\n${paragraphs}`)
     await expect(page.getByText('段落 36', { exact: true })).toBeVisible()
     const ordered = page.getByLabel('助手', { exact: true }).filter({ hasText: intro })
-    const blockText = [intro, '记录.txt · 读取完成 · 已读至末尾', '记录.txt · 读取失败', '联网搜索完成', /本次回复/]
+    const blockText = [intro, '记录.txt · 读取完成 · 已读至末尾', '记录.txt · 读取失败', '联网搜索完成', '网页读取失败 · 仅允许读取公网地址', /本次回复/]
     await expect(ordered.locator('[aria-live="polite"]')).toContainText('记录.txt · 读取完成')
     await expect(ordered.locator('.markdown-content, .tool-card')).toHaveText(blockText)
     await expect.poll(distance).toBeLessThanOrEqual(1)

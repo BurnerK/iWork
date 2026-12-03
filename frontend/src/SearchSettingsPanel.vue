@@ -2,11 +2,22 @@
 import { computed, onMounted, ref } from 'vue'
 import { ApiError, errorMessage, request } from './api'
 
-type Settings = { revision: number; provider: string; instanceUrl: string; hasKey: boolean }
-const path = '/api/admin/search-settings'
+type Settings = {
+  revision: number
+  provider: string
+  instanceUrl: string
+  hasKey: boolean
+  internalNetworks?: string
+}
+const props = defineProps<{ fetchMode?: boolean }>()
+const path = props.fetchMode ? '/api/admin/fetch-settings' : '/api/admin/search-settings'
+const services = props.fetchMode
+  ? ['Firecrawl', 'Serper', 'Tavily', 'Keenable']
+  : ['Serper', 'SearXNG', 'Tavily', 'Keenable']
 const saved = ref<Settings>()
 const provider = ref('')
 const instanceUrl = ref('')
+const internalNetworks = ref('')
 const apiKey = ref('')
 const removeKey = ref(false)
 const busy = ref(false)
@@ -19,10 +30,11 @@ const reusable = computed(
     saved.value.provider === provider.value &&
     (provider.value !== 'searxng' || saved.value.instanceUrl === instanceUrl.value.trim())
 )
-const requiredKey = computed(() => ['serper', 'tavily'].includes(provider.value))
+const requiredKey = computed(() => ['serper', 'tavily', 'firecrawl'].includes(provider.value))
 function apply(value: Settings) {
   saved.value = value
   provider.value = value.provider
+  internalNetworks.value = (value.internalNetworks ?? '').split(',').join('\n')
   instanceUrl.value = value.instanceUrl
   resetKey()
 }
@@ -43,6 +55,9 @@ async function submit(save: boolean) {
           revision: saved.value.revision,
           provider: provider.value,
           instanceUrl: provider.value === 'searxng' ? instanceUrl.value.trim() : '',
+          ...(props.fetchMode && provider.value === 'builtin'
+            ? { internalNetworks: internalNetworks.value }
+            : {}),
           apiKey: removeKey.value ? '' : apiKey.value || null,
         })
       )
@@ -73,18 +88,30 @@ onMounted(() => submit(false))
     </button>
     <form v-if="saved" @submit.prevent="submit(true)">
       <fieldset class="surface-card" :disabled="busy || conflict">
-        <legend>搜索服务配置</legend>
+        <legend>{{ fetchMode ? '网页读取服务配置' : '搜索服务配置' }}</legend>
         <label for="search-provider">服务商</label>
         <select id="search-provider" v-model="provider" @change="resetKey">
-          <option value="">关闭联网搜索</option>
-          <option
-            v-for="item in ['Serper', 'SearXNG', 'Tavily', 'Keenable']"
-            :key="item"
-            :value="item.toLowerCase()"
-          >
+          <option value="">{{ fetchMode ? '关闭网页读取' : '关闭联网搜索' }}</option>
+          <option v-if="fetchMode" value="builtin">内置</option>
+          <option v-for="item in services" :key="item" :value="item.toLowerCase()">
             {{ item }}
           </option>
         </select>
+        <template v-if="fetchMode && provider === 'builtin'">
+          <label for="fetch-networks">允许访问的内网网段</label>
+          <textarea
+            id="fetch-networks"
+            v-model="internalNetworks"
+            rows="3"
+            maxlength="4096"
+            placeholder="例如：192.168.10.0/24"
+            aria-describedby="fetch-networks-help"
+          ></textarea>
+          <p id="fetch-networks-help" class="hint">
+            每行一个 CIDR
+            网段，也可用逗号分隔。所有能运行任务的用户都可读取这些网段中的网页。留空表示不按网段放行。
+          </p>
+        </template>
         <template v-if="provider === 'searxng'">
           <label for="search-url">SearXNG 实例地址</label>
           <input
@@ -96,7 +123,7 @@ onMounted(() => submit(false))
             @input="resetKey"
           />
         </template>
-        <template v-if="provider">
+        <template v-if="provider && provider !== 'builtin'">
           <label for="search-key">API Key{{ requiredKey ? '' : '（可选）' }}</label>
           <input
             id="search-key"

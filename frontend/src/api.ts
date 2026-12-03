@@ -78,6 +78,7 @@ export async function fetchApi(
 export function errorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return '操作失败，请重试。'
   const messages: Record<string, string> = {
+    invalid_fetch_networks: '请输入有效的 IPv4 或 IPv6 CIDR 网段，例如 192.168.10.0/24。',
     invalid_search_settings: '请检查服务商、实例地址和密钥。',
     search_settings_changed: '其他管理员已更新设置，请重新加载。',
     invalid_response: '服务器返回了无法识别的响应，请稍后重试。',

@@ -20,7 +20,13 @@ const material = named.extend({ byteSize: number })
 const publishedVersion = z.object({ versionId: text, title: text, versionNumber: number })
 export const toolProgress = z.object({
   id: text,
-  name: z.enum(['web_search', 'read_task_material', 'prepare_document', 'read_document_version']),
+  name: z.enum([
+    'web_fetch',
+    'web_search',
+    'read_task_material',
+    'prepare_document',
+    'read_document_version',
+  ]),
   materialLabel: nullableText.optional(),
   summary: nullableText.optional(),
   status: z.enum(['RUNNING', 'COMPLETED', 'FAILED']),
@@ -177,12 +183,13 @@ const routes: [RegExp, z.ZodType, z.ZodType?][] = [
   [/^admin\/models$/, z.array(adminModel), adminModel],
   [/^admin\/models\/[^/]+$/, adminModel],
   [
-    /^admin\/search-settings$/,
+    /^admin\/(search|fetch)-settings$/,
     z.object({
       revision: number.int().nonnegative(),
-      provider: z.enum(['', 'serper', 'tavily', 'searxng', 'keenable']),
+      provider: z.enum(['', 'serper', 'tavily', 'searxng', 'builtin', 'firecrawl', 'keenable']),
       instanceUrl: text,
       hasKey: flag,
+      internalNetworks: text.optional(),
     }),
   ],
   [/^admin\/model-settings$/, settings],

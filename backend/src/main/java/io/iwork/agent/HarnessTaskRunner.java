@@ -73,7 +73,11 @@ public class HarnessTaskRunner implements TaskRunner {
         if (!preparedDocument && documents.baseVersion(input) != null)
             toolkit.registerTool(documentTools.new SourceTools());
         var webSearch = searchSettings.forTask();
-        if (webSearch.enabled()) toolkit.registerTool(webSearch.new Tools(input));
+        var searchTools = webSearch.new Tools(input);
+        if (webSearch.enabled()) toolkit.registerTool(searchTools);
+        var webFetch = searchSettings.fetchForTask();
+        var fetchTools = webFetch.new Tools(input);
+        if (webFetch.enabled()) toolkit.registerTool(fetchTools);
         var allowedTools = java.util.Set.copyOf(toolkit.getToolNames());
         var prepared = conversations.load(input);
         var store = new InMemoryAgentStateStore();
@@ -177,7 +181,10 @@ public class HarnessTaskRunner implements TaskRunner {
             if (reply == null) throw new IllegalStateException("Missing model result");
             // The task completion transaction controls when this snapshot becomes usable.
             conversations.save(input, prepared);
-            return reply.getTextContent();
+            String note = fetchTools.readPage ? "" : searchTools.sourceNote();
+            if (!note.isEmpty())
+                input.replyDelta().accept(reply.getId(), "search-sources", "text", note);
+            return reply.getTextContent() + note;
         }
     }
 }

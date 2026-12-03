@@ -17,6 +17,7 @@ export function makeRouter(history: RouterHistory = createWebHashHistory()) {
         'models',
         'admin-models',
         'admin-search',
+        'admin-fetch',
       ].map((name) => ({ path: `/${name}`, name, component: {} })),
       { path: '/projects/:id', name: 'project', component: {} },
       { path: '/conversations/:id', name: 'conversation', component: {} },

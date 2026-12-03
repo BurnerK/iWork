@@ -78,6 +78,7 @@ const navigation = computed(() => [
     ? [
         { to: '/admin', name: '用户管理', icon: 'ellipsis' },
         { to: '/admin-models', name: '模型管理', icon: 'chart-no-axes-combined' },
+        { to: '/admin-fetch', name: '网页读取', icon: 'file-text' },
         { to: '/admin-search', name: '联网搜索', icon: 'key-round' },
         { to: '/admin-diagnostics', name: '运行诊断', icon: 'file-text' },
       ]
@@ -142,7 +143,7 @@ async function navigate(focusHeading = true) {
   }
   if (
     route.name === 'login' ||
-    (['admin', 'admin-models', 'admin-search', 'admin-diagnostics'].includes(String(route.name)) &&
+    (['admin', 'admin-models', 'admin-search', 'admin-fetch', 'admin-diagnostics'].includes(String(route.name)) &&
       user.value.role !== 'ADMIN')
   ) {
     await router.replace('/conversations')
@@ -289,7 +290,7 @@ watch(
 watch(
   () => route.name,
   (name) => {
-    document.title = `${({ 'admin-search': '联网搜索', 'admin-diagnostics': '运行诊断', projects: '项目空间', project: '项目空间', agents: '我的智能体', login: '登录', password: '修改密码', admin: '用户管理', models: '模型与额度', 'admin-models': '模型管理', conversation: '会话', conversations: '个人会话' } as Record<string, string>)[String(name)] || 'iWork'} · iWork`
+    document.title = `${({ 'admin-fetch': '网页读取', 'admin-search': '联网搜索', 'admin-diagnostics': '运行诊断', projects: '项目空间', project: '项目空间', agents: '我的智能体', login: '登录', password: '修改密码', admin: '用户管理', models: '模型与额度', 'admin-models': '模型管理', conversation: '会话', conversations: '个人会话' } as Record<string, string>)[String(name)] || 'iWork'} · iWork`
   },
   { immediate: true }
 )
@@ -476,6 +477,7 @@ onUnmounted(() => document.removeEventListener('click', dismissAccountMenu, true
           <RouterLink to="/agents">我的智能体</RouterLink>
           <RouterLink to="/models">模型与额度</RouterLink>
           <RouterLink v-if="user.role === 'ADMIN'" to="/admin-models">模型管理</RouterLink>
+          <RouterLink v-if="user.role === 'ADMIN'" to="/admin-fetch">网页读取</RouterLink>
           <RouterLink v-if="user.role === 'ADMIN'" to="/admin-search">联网搜索</RouterLink>
           <RouterLink v-if="user.role === 'ADMIN'" to="/admin-diagnostics">运行诊断</RouterLink>
           <RouterLink to="/password">修改密码</RouterLink>
@@ -679,7 +681,11 @@ onUnmounted(() => document.removeEventListener('click', dismissAccountMenu, true
           </li>
         </ul>
       </section>
-      <SearchSettingsPanel v-else-if="user?.role === 'ADMIN' && route.name === 'admin-search'" />
+      <SearchSettingsPanel
+        v-else-if="user?.role === 'ADMIN' && ['admin-search', 'admin-fetch'].includes(String(route.name))"
+        :key="String(route.name)"
+        :fetch-mode="route.name === 'admin-fetch'"
+      />
       <DiagnosticsPanel
         v-else-if="user?.role === 'ADMIN' && route.name === 'admin-diagnostics'"
         admin

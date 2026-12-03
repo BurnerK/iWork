@@ -7,6 +7,74 @@ servers:
 - url: http://127.0.0.1:8080
   description: 本地开发
 paths:
+  /api/admin/fetch-settings:
+    get:
+      tags:
+      - 联网搜索
+      summary: GET /api/admin/fetch-settings
+      operationId: get_api_admin_fetch_settings
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                required:
+                - data
+                - error
+                - success
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/io.iwork.model.SearchSettingsService.View"
+                  error:
+                    type: string
+                    nullable: true
+                  success:
+                    type: boolean
+                    enum:
+                    - true
+        default:
+          $ref: "#/components/responses/ApiError"
+      security:
+      - session: []
+    put:
+      tags:
+      - 联网搜索
+      summary: PUT /api/admin/fetch-settings
+      operationId: put_api_admin_fetch_settings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/io.iwork.model.SearchSettingsService.Change"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                required:
+                - data
+                - error
+                - success
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/io.iwork.model.SearchSettingsService.View"
+                  error:
+                    type: string
+                    nullable: true
+                  success:
+                    type: boolean
+                    enum:
+                    - true
+        default:
+          $ref: "#/components/responses/ApiError"
+      security:
+      - csrf: []
+        session: []
   /api/admin/model-settings:
     get:
       tags:
@@ -1344,10 +1412,10 @@ paths:
                       nullable: true
                     outputMode:
                       type: string
-                      default: TEXT
                       enum:
                       - TEXT
                       - DOCUMENT
+                      default: TEXT
                   additionalProperties: false
                 messages:
                   maxItems: 1
@@ -3442,6 +3510,8 @@ components:
           type: string
         instanceUrl:
           type: string
+        internalNetworks:
+          type: string
         provider:
           type: string
         revision:
@@ -3453,6 +3523,8 @@ components:
         hasKey:
           type: boolean
         instanceUrl:
+          type: string
+        internalNetworks:
           type: string
         provider:
           type: string
