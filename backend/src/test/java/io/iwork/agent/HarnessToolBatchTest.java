@@ -1,0 +1,183 @@
+package io.iwork.agent;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
+
+import io.agentscope.core.message.*;
+import io.agentscope.core.model.*;
+import io.agentscope.core.state.AgentState;
+import io.iwork.artifacts.DocumentService;
+import io.iwork.conversation.TaskRunner;
+import io.iwork.identity.Caller;
+import io.iwork.model.*;
+import io.iwork.sandbox.MaterialParsing;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.function.BiFunction;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import reactor.core.publisher.Flux;
+
+class HarnessToolBatchTest {
+    @TempDir Path root;
+    final MaterialParsing parsing = mock();
+    final List<TaskRunner.ToolProgress> progress = new ArrayList<>();
+    final TaskRunner.Input input =
+            new TaskRunner.Input(
+                    "task",
+                    "session",
+                    new Caller("owner", "user", "User", "USER", false, 0),
+                    "model",
+                    "用户提问",
+                    "REPLY",
+                    "当前指令",
+                    "",
+                    (r, b, k, d) -> {},
+                    progress::add);
+
+    String run(BiFunction<List<Msg>, List<ToolSchema>, List<ContentBlock>> script) {
+        GovernedModel models = mock();
+        when(models.forTask(input, "MAIN"))
+                .thenReturn(
+                        new GovernedModel.TaskModel() {
+                            public String getModelName() {
+                                return "fixture";
+                            }
+
+                            public Flux<ChatResponse> stream(
+                                    List<Msg> messages,
+                                    List<ToolSchema> schemas,
+                                    GenerateOptions options) {
+                                var blocks = script.apply(messages, schemas);
+                                return Flux.just(
+                                        ChatResponse.builder()
+                                                .id(UUID.randomUUID().toString())
+                                                .content(blocks)
+                                                .finishReason(
+                                                        blocks.getFirst() instanceof ToolUseBlock
+                                                                ? "tool_calls"
+                                                                : "stop")
+                                                .build());
+                            }
+                        });
+        SearchSettingsService search = mock();
+        when(search.forTask()).thenReturn(new WebSearch(null, "", "", ""));
+        when(search.fetchForTask()).thenReturn(new WebFetch(null, "", ""));
+        ConversationContext context = mock();
+        when(context.load(input))
+                .thenReturn(
+                        new ConversationContext.Prepared(
+                                AgentState.builder().userId("owner").sessionId("session").build(),
+                                0,
+                                ""));
+        when(parsing.attachments(input)).thenReturn(List.of(Map.of("id", "file", "name", "已授权文件")));
+        return new HarnessTaskRunner(
+                        models,
+                        mock(),
+                        parsing,
+                        mock(DocumentService.class),
+                        search,
+                        context,
+                        new StaticListableBeanFactory()
+                                .getBeanProvider(io.opentelemetry.api.trace.Tracer.class),
+                        root)
+                .execute(input);
+    }
+
+    @Test
+    void plainReplySeesCurrentInstructionsAndAuthorizedMaterialWithoutExecutingTools() {
+        var reply =
+                run(
+                        (messages, tools) -> {
+                            assertThat(messages)
+                                    .extracting(Msg::getRole)
+                                    .containsExactly(MsgRole.SYSTEM, MsgRole.USER);
+                            assertThat(messages.getFirst().getTextContent())
+                                    .contains("当前指令", "已授权文件")
+                                    .doesNotContain("prepare_document", "read_document_version");
+                            assertThat(messages.getLast().getTextContent()).isEqualTo("用户提问");
+                            assertThat(tools)
+                                    .extracting(ToolSchema::getName)
+                                    .containsExactly("read_task_material");
+                            return List.of(TextBlock.builder().text("完成").build());
+                        });
+        assertThat(reply).isEqualTo("完成");
+        assertThat(progress).isEmpty();
+        verify(parsing, never()).read(any(), any(), anyInt());
+    }
+
+    ToolUseBlock read(String id, String offset) {
+        String arguments = "{\"materialId\":\"file\",\"offset\":" + offset + "}";
+        return new ToolUseBlock(id, "read_task_material", Map.of(), arguments, Map.of());
+    }
+
+    List<ToolResultBlock> runBatch(List<ContentBlock> batch) {
+        var captured = new ArrayList<ToolResultBlock>();
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var reply =
+                run(
+                        (messages, schemas) -> {
+                            if (calls.incrementAndGet() == 1) return batch;
+                            messages.forEach(
+                                    m ->
+                                            captured.addAll(
+                                                    m.getContentBlocks(ToolResultBlock.class)));
+                            return List.of(TextBlock.builder().text("完成").build());
+                        });
+        assertThat(reply).isEqualTo("完成");
+        assertThat(calls.get()).isEqualTo(2);
+        return captured;
+    }
+
+    @Test
+    void nextRequestContainsBothCompletedReadsInRequestOrder() {
+        when(parsing.read(input, "file", 10)).thenReturn(Map.of("text", "第十页"));
+        when(parsing.read(input, "file", 0)).thenReturn(Map.of("text", "首页"));
+        var receipts = runBatch(List.of(read("later-page", "10"), read("first-page", "0")));
+        assertThat(receipts)
+                .extracting(ToolResultBlock::getId)
+                .containsExactly("later-page", "first-page");
+        assertThat(receipts).allMatch(r -> r.getState() == ToolResultState.SUCCESS);
+        assertThat(receipts)
+                .extracting(
+                        r ->
+                                new tools.jackson.databind.ObjectMapper()
+                                        .readTree(((TextBlock) r.getOutput().getFirst()).getText())
+                                        .path("text")
+                                        .asString())
+                .containsExactly("第十页", "首页");
+    }
+
+    @Test
+    void unknownToolInvalidArgumentsAndToolExceptionLeaveOtherReceiptsIntact() {
+        when(parsing.read(input, "file", 5)).thenThrow(new IllegalStateException("读取失败"));
+        when(parsing.read(input, "file", 1)).thenReturn(Map.of("text", "可用结果"));
+        var receipts =
+                runBatch(
+                        List.of(
+                                new ToolUseBlock(
+                                        "unknown", "missing_tool", Map.of(), "{}", Map.of()),
+                                read("invalid", "\"invalid offset\""),
+                                read("failed", "5"),
+                                read("ok", "1")));
+        assertThat(receipts)
+                .extracting(ToolResultBlock::getId)
+                .containsExactly("unknown", "invalid", "failed", "ok");
+        assertThat(receipts)
+                .extracting(ToolResultBlock::getState)
+                .containsExactly(
+                        ToolResultState.ERROR,
+                        ToolResultState.ERROR,
+                        ToolResultState.ERROR,
+                        ToolResultState.SUCCESS);
+        assertThat(receipts)
+                .allSatisfy(
+                        r ->
+                                assertThat(((TextBlock) r.getOutput().getFirst()).getText())
+                                        .isNotBlank());
+        assertThat(((TextBlock) receipts.getLast().getOutput().getFirst()).getText())
+                .contains("可用结果");
+        verify(parsing, times(2)).read(eq(input), any(), anyInt());
+    }
+}
