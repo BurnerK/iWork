@@ -41,6 +41,10 @@ class HarnessToolBatchTest {
     final GovernedModel.TaskModel summary = mock();
 
     boolean summaryFails;
+    int keepRecent = 20000;
+    int window = 32000;
+    Map<String, CompactionSettings.Tokens> overrides = Map.of();
+    List<Msg> initialHistory = List.of();
 
     String run(BiFunction<List<Msg>, List<ToolSchema>, List<ContentBlock>> script) {
         GovernedModel models = mock();
@@ -73,7 +77,7 @@ class HarnessToolBatchTest {
         when(search.fetchForTask()).thenReturn(new WebFetch(null, "", ""));
         var db = mock(org.springframework.jdbc.core.JdbcTemplate.class);
         when(db.queryForObject(startsWith("SELECT context_window"), eq(Integer.class), eq("model")))
-                .thenReturn(32000);
+                .thenReturn(window);
         when(models.forTask(input, "SUMMARY")).thenReturn(summary);
         when(summary.stream(anyList(), isNull(), isNull()))
                 .thenReturn(
@@ -88,10 +92,20 @@ class HarnessToolBatchTest {
                                                                         .text("已读文件摘要")
                                                                         .build()))
                                                 .build()));
-        ConversationContext context = spy(new ConversationContext(db, mock(), models));
+        ConversationContext context =
+                spy(
+                        new ConversationContext(
+                                db,
+                                mock(),
+                                models,
+                                new CompactionSettings(16384, keepRecent, overrides)));
         doReturn(
                         new ConversationContext.Prepared(
-                                AgentState.builder().userId("owner").sessionId("session").build(),
+                                AgentState.builder()
+                                        .userId("owner")
+                                        .sessionId("session")
+                                        .context(initialHistory)
+                                        .build(),
                                 Set.of()))
                 .when(context)
                 .load(eq(input), anySet());
@@ -134,6 +148,56 @@ class HarnessToolBatchTest {
     }
 
     @Test
+    void smallModelProviderSeesOriginalAtThresholdAndSummaryOneTokenOver() {
+        window = 8192;
+        initialHistory = List.of(Msg.builder().role(MsgRole.USER).textContent("旧消息").build());
+        overrides = Map.of("model", new CompactionSettings.Tokens(0, 1));
+        var observed = new java.util.concurrent.atomic.AtomicInteger();
+        run(
+                (messages, tools) -> {
+                    observed.set(
+                            Math.toIntExact(
+                                    TurnCompaction.estimate(
+                                            new io.agentscope.core.middleware.ReasoningInput(
+                                                    messages, tools, null),
+                                            -1)));
+                    return List.of(TextBlock.builder().text("完成").build());
+                });
+        for (int extra = 0; extra <= 1; extra++) {
+            boolean compact = extra == 1;
+            overrides =
+                    Map.of(
+                            "model",
+                            new CompactionSettings.Tokens(window - observed.get() + extra, 1));
+            run(
+                    (messages, tools) -> {
+                        assertThat(messages.get(1).getTextContent())
+                                .contains(compact ? "已读文件摘要" : "旧消息");
+                        assertThat(messages.getLast().getTextContent()).isEqualTo("用户提问");
+                        return List.of(TextBlock.builder().text("完成").build());
+                    });
+        }
+        verify(summary).stream(anyList(), isNull(), isNull());
+    }
+
+    @Test
+    void byteFitAloneDoesNotPreemptTheTokenTrigger() {
+        window = 8192;
+        overrides = Map.of("model", new CompactionSettings.Tokens(512, 1));
+        String nearLimit = "中".repeat(1000);
+        initialHistory = List.of(Msg.builder().role(MsgRole.USER).textContent(nearLimit).build());
+        run(
+                (messages, tools) -> {
+                    int limit = ModelCallLedger.inputByteLimit(window);
+                    assertThat(GovernedModel.inputBytes(messages, tools))
+                            .isBetween(limit - limit / 4, limit);
+                    assertThat(messages.get(1).getTextContent()).isEqualTo(nearLimit);
+                    return List.of(TextBlock.builder().text("完成").build());
+                });
+        verifyNoInteractions(summary);
+    }
+
+    @Test
     void largeToolResultIsSummarizedBeforeNextReasoningWithoutRepeatingTheRead() {
         when(parsing.read(input, "file", 0)).thenReturn(Map.of("text", "material".repeat(5500)));
         var calls = new java.util.concurrent.atomic.AtomicInteger();
@@ -151,6 +215,7 @@ class HarnessToolBatchTest {
 
     @Test
     void usagePlusNewReceiptsTriggersOnceAndKeepsTheRecentCallTogether() {
+        keepRecent = 1;
         reportedUsage.add(ChatUsage.builder().inputTokens(27800).outputTokens(10).build());
         when(parsing.read(input, "file", 0)).thenReturn(Map.of("text", "page ".repeat(300)));
         when(parsing.read(input, "file", 1)).thenReturn(Map.of("text", "第二页"));
@@ -183,6 +248,7 @@ class HarnessToolBatchTest {
 
     @Test
     void bothRecentBatchesSurviveWhenTheyFitInTheRetentionBudget() {
+        keepRecent = 22;
         reportedUsage.add(ChatUsage.builder().inputTokens(100).outputTokens(5).build());
         reportedUsage.add(ChatUsage.builder().inputTokens(29000).outputTokens(5).build());
         var calls = new java.util.concurrent.atomic.AtomicInteger();

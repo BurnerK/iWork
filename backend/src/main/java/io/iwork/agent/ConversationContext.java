@@ -16,18 +16,25 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
 @Service
+@EnableConfigurationProperties(CompactionSettings.class)
 public class ConversationContext {
     private final JdbcTemplate db;
     private final TaskAttempts attempts;
-    private final io.iwork.model.GovernedModel models;
+    private final GovernedModel models;
+    private final CompactionSettings settings;
 
     public ConversationContext(
-            JdbcTemplate db, TaskAttempts attempts, io.iwork.model.GovernedModel models) {
+            JdbcTemplate db,
+            TaskAttempts attempts,
+            GovernedModel models,
+            CompactionSettings settings) {
+        this.settings = settings;
         this.db = db;
         this.attempts = attempts;
         this.models = models;
@@ -222,28 +229,29 @@ public class ConversationContext {
         var messages = request.messages();
         int bytes = GovernedModel.inputBytes(messages, request.tools());
         boolean oversized = bytes > byteLimit;
-        int reserve = Math.min(ModelCallLedger.MAX_OUTPUT, byteLimit / 4);
-        if (!force && bytes < byteLimit - reserve && estimatedTokens < window - 4096L)
-            return request;
+        var tokens = settings.forModel(input.modelId());
+        if (!force && !oversized && !tokens.shouldCompact(estimatedTokens, window)) return request;
         int first = messages.getFirst().getRole() == MsgRole.SYSTEM ? 1 : 0;
         var history = messages.subList(first, messages.size());
-        int available =
-                byteLimit
-                        - reserve
-                        - GovernedModel.inputBytes(messages.subList(0, first), request.tools());
-        int keepTokens = Math.min(20000, window - 4096);
-        int cutoff = history.size();
-        while (cutoff > 1) {
-            int start = cutoff - 1;
-            while (start > 0 && history.get(start).getRole() == MsgRole.TOOL) start--;
-            if (start == 0) break;
-            var group = history.subList(start, cutoff);
-            available -= GovernedModel.inputBytes(group, null);
-            keepTokens -= TokenCounterUtil.calculateToken(group);
-            if (available < 0 || keepTokens < 0) break;
-            cutoff = start;
+        int cutoff = recentCut(history, tokens.keepRecentTokens());
+        if (oversized) {
+            int used = GovernedModel.inputBytes(messages.subList(0, first), request.tools());
+            int empty = GovernedModel.inputBytes(List.of(), null);
+            int end = history.size();
+            while (end > cutoff) {
+                int start = end - 1;
+                while (start > cutoff && history.get(start).getRole() == MsgRole.TOOL) start--;
+                used += GovernedModel.inputBytes(history.subList(start, end), null) - empty;
+                if (first > 0 || end < history.size()) used++;
+                if (used > byteLimit) break;
+                end = start;
+            }
+            cutoff = end;
         }
-        var candidate = summarizePrefix(input, history, window, history.size() - cutoff);
+        var candidate =
+                cutoff == 0
+                        ? null
+                        : summarizePrefix(input, history, window, history.size() - cutoff);
         if (candidate != null) {
             var next = new ArrayList<>(messages.subList(0, first));
             next.addAll(candidate.getContext());
@@ -258,6 +266,20 @@ public class ConversationContext {
         summaryState(input, force || oversized ? "FAILED" : "FALLBACK");
         if (force || oversized) throw new ApiFailure(413, "context_compaction_failed");
         return request;
+    }
+
+    static int recentCut(List<Msg> history, int keepTokens) {
+        long recent = 0;
+        for (int i = history.size() - 1; i >= 0; i--) {
+            long chars = TurnCompaction.contentChars(history.get(i).getContent());
+            if (chars == 0) continue;
+            recent += (chars + 3) / 4;
+            if (recent >= keepTokens) {
+                while (i > 0 && history.get(i).getRole() == MsgRole.TOOL) i--;
+                return i;
+            }
+        }
+        return 0;
     }
 
     private void apply(AgentState state, AgentState candidate) {
@@ -328,7 +350,7 @@ public class ConversationContext {
                                     config,
                                     input.taskId(),
                                     input.conversationId())
-                            .block(java.time.Duration.ofSeconds(125));
+                            .block();
         } catch (RuntimeException failureDuringSummary) {
             summaryState(input, Thread.currentThread().isInterrupted() ? "CANCELLED" : "FAILED");
             throw failureDuringSummary;
