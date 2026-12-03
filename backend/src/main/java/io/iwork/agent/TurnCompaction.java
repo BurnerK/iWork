@@ -15,10 +15,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
-record TurnCompaction(
-        ConversationContext conversations,
-        TaskRunner.Input task,
-        ConversationContext.Prepared prepared)
+record TurnCompaction(ConversationContext conversations, TaskRunner.Input task)
         implements MiddlewareBase {
     static final String USAGE_START = "iwork.contextUsageStart";
 
@@ -41,18 +38,6 @@ record TurnCompaction(
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMapMany(
                         actual -> {
-                            if (usageStart < 0
-                                    && actual != request
-                                    && actual.messages().getLast()
-                                            == request.messages().getLast()) {
-                                var previous = prepared.state();
-                                previous.contextMutable().clear();
-                                previous.contextMutable()
-                                        .addAll(
-                                                actual.messages()
-                                                        .subList(1, actual.messages().size() - 1));
-                                previous.setSummary(context.getAgentState().getSummary());
-                            }
                             if (usageStart < 0) boundary.set(actual.messages().size());
                             return next.apply(actual);
                         });

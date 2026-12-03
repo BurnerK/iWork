@@ -240,7 +240,13 @@ class ConversationContextTest {
                 true);
         admin.request("PUT", "/api/admin/users/" + uid + "/budget", "{\"limit\":\"5\"}", true);
         String cid = conversation(admin);
-        task(admin, cid, modelId, "蓝鲸项目，周五交付");
+        String firstTask = task(admin, cid, modelId, "蓝鲸项目，周五交付");
+        assertThat(
+                        db.queryForObject(
+                                "SELECT c.through_message_id = MAX(m.id) FROM conversation_contexts c JOIN messages m ON m.task_id=c.task_id WHERE c.task_id=? GROUP BY c.through_message_id",
+                                Integer.class,
+                                firstTask))
+                .isEqualTo(1);
         task(admin, cid, modelId, "请回忆项目与交付时间");
         var history =
                 json.readTree(

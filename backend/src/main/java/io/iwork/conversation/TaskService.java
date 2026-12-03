@@ -1339,6 +1339,8 @@ public class TaskService implements ApplicationRunner {
                     db.update(
                             "UPDATE tasks SET status='COMPLETED',updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",
                             input.taskId());
+                    var saveContext = input.saveContext().get();
+                    if (saveContext != null) saveContext.run();
                     db.update(
                             "UPDATE conversations SET updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",
                             input.conversationId());

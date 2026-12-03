@@ -62,14 +62,21 @@ public class HarnessTaskRunner implements TaskRunner {
 
     private String run(Input input) {
         var attachments = parsing.attachments(input);
-        var toolkit = new TaskToolkit(input.toolProgress());
+        var usedTools = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
+        var toolkit =
+                new TaskToolkit(
+                        event -> {
+                            usedTools.add("tool/" + event.name());
+                            input.toolProgress().accept(event);
+                        });
         if (!attachments.isEmpty()) toolkit.registerTool(parsing.new Tools(input, attachments));
         var documentTools = documents.new Tools(input);
         boolean preparedDocument =
                 input.outputMode().equals("DOCUMENT") && documents.hasPreparedDraft(input);
         if (input.outputMode().equals("DOCUMENT") && !preparedDocument)
             toolkit.registerTool(documentTools);
-        if (!preparedDocument && documents.baseVersion(input) != null)
+        var base = documents.baseVersion(input);
+        if (!preparedDocument && base != null)
             toolkit.registerTool(documentTools.new SourceTools());
         var webSearch = searchSettings.forTask();
         var searchTools = webSearch.new Tools();
@@ -78,13 +85,14 @@ public class HarnessTaskRunner implements TaskRunner {
         var fetchTools = webFetch.new Tools();
         if (webFetch.enabled()) toolkit.registerTool(fetchTools);
         var allowedTools = java.util.Set.copyOf(toolkit.getToolNames());
-        var prepared = conversations.load(input);
+        var resources = new java.util.HashSet<String>();
+        for (var material : attachments) resources.add("material/" + material.get("id"));
+        if (base != null) resources.add("version/" + base);
+        var grants = new java.util.HashSet<>(resources);
+        for (var name : allowedTools) grants.add("tool/" + name);
+        var prepared = conversations.load(input, grants);
         var store = new InMemoryAgentStateStore();
-        store.save(
-                input.caller().id(),
-                input.conversationId(),
-                "agent_state",
-                io.agentscope.core.state.AgentState.fromJsonString(prepared.state().toJson()));
+        store.save(input.caller().id(), input.conversationId(), "agent_state", prepared.state());
         var mainModel = models.forTask(input, "MAIN");
         var builder =
                 HarnessAgent.builder()
@@ -98,7 +106,7 @@ public class HarnessTaskRunner implements TaskRunner {
                                         preparedDocument,
                                         input.instructions()))
                         .model(mainModel)
-                        .middleware(new TurnCompaction(conversations, input, prepared))
+                        .middleware(new TurnCompaction(conversations, input))
                         .middleware(new TruncatedToolBatch(mainModel))
                         .toolkit(toolkit)
                         .hook(
@@ -201,7 +209,12 @@ public class HarnessTaskRunner implements TaskRunner {
                     && reply.getGenerateReason() == GenerateReason.REASONING_STOP_REQUESTED);
             if (reply == null) throw new IllegalStateException("Missing model result");
             // The task completion transaction controls when this snapshot becomes usable.
-            conversations.save(input, prepared);
+            var finalState =
+                    agent.getDelegate().getAgentState(input.caller().id(), input.conversationId());
+            var required = new java.util.HashSet<>(prepared.grants());
+            required.addAll(resources);
+            required.addAll(usedTools);
+            input.saveContext().set(() -> conversations.save(input, finalState, required));
             String note = fetchTools.readPage ? "" : searchTools.sourceNote();
             if (!note.isEmpty())
                 input.replyDelta().accept(reply.getId(), "search-sources", "text", note);

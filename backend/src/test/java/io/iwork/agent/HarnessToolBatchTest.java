@@ -92,11 +92,10 @@ class HarnessToolBatchTest {
         doReturn(
                         new ConversationContext.Prepared(
                                 AgentState.builder().userId("owner").sessionId("session").build(),
-                                0,
-                                ""))
+                                Set.of()))
                 .when(context)
-                .load(input);
-        doNothing().when(context).save(any(), any());
+                .load(eq(input), anySet());
+        doNothing().when(context).save(any(), any(), anySet());
         when(parsing.attachments(input)).thenReturn(List.of(Map.of("id", "file", "name", "已授权文件")));
         return new HarnessTaskRunner(
                         models,

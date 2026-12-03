@@ -153,15 +153,23 @@ class DocumentRevisionTest {
                                                                 "stop")))),
                                 "[DONE]");
                     }
+                    if (user.equals("核对上次写入并生成新文档"))
+                        assertThat(body.path("messages").toString())
+                                .contains("draft-retry", "PREPARED");
                     boolean source = names.contains("read_document_version"),
                             read = false,
                             prepared = false;
-                    for (var message : body.path("messages"))
+                    for (var message : body.path("messages")) {
+                        if (message.path("role").asString().equals("user")) {
+                            read = false;
+                            prepared = false;
+                        }
                         if (message.path("role").asString().equals("tool")) {
                             if (message.path("content").asString().contains("PREPARED"))
                                 prepared = true;
                             else read = true;
                         }
+                    }
                     Map<String, Object> delta;
                     String finish;
                     if (prepared) {
@@ -781,6 +789,8 @@ class DocumentRevisionTest {
                                     .count())
                     .isOne();
         }
+        var subsequent = start(ordinary, truncated, model, null, "核对上次写入并生成新文档");
+        await(ordinary, subsequent);
         var retriedDocuments =
                 json.readTree(
                                 ordinary.request(
@@ -790,7 +800,7 @@ class DocumentRevisionTest {
                                                 false)
                                         .body())
                         .path("items");
-        assertThat(retriedDocuments.size()).isEqualTo(1);
+        assertThat(retriedDocuments.size()).isEqualTo(2);
         assertThat(retriedDocuments.get(0).path("title").asString()).isEqualTo("项目计划");
     }
 

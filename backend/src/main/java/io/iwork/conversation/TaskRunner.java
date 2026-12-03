@@ -89,7 +89,33 @@ public interface TaskRunner {
             String instructions,
             String partialReply,
             ReplyDelta replyDelta,
-            Consumer<ToolProgress> toolProgress) {
+            Consumer<ToolProgress> toolProgress,
+            java.util.concurrent.atomic.AtomicReference<Runnable> saveContext) {
+        public Input(
+                String taskId,
+                String conversationId,
+                Caller caller,
+                String modelId,
+                String message,
+                String outputMode,
+                String instructions,
+                String partialReply,
+                ReplyDelta replyDelta,
+                Consumer<ToolProgress> toolProgress) {
+            this(
+                    taskId,
+                    conversationId,
+                    caller,
+                    modelId,
+                    message,
+                    outputMode,
+                    instructions,
+                    partialReply,
+                    replyDelta,
+                    toolProgress,
+                    new java.util.concurrent.atomic.AtomicReference<>());
+        }
+
         public String prompt() {
             return IWorkPrompts.userMessage(message, partialReply);
         }
