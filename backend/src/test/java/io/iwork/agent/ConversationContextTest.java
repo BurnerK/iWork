@@ -98,6 +98,50 @@ class ConversationContextTest {
         }
     }
 
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    io.iwork.sandbox.MaterialParsing parser;
+
+    static String firstFile, secondFile;
+
+    static String readChunk(String id, String file) {
+        return new ObjectMapper()
+                .writeValueAsString(
+                        Map.of(
+                                "choices",
+                                List.of(
+                                        Map.of(
+                                                "index",
+                                                0,
+                                                "delta",
+                                                Map.of(
+                                                        "role",
+                                                        "assistant",
+                                                        "tool_calls",
+                                                        List.of(
+                                                                Map.of(
+                                                                        "index",
+                                                                        0,
+                                                                        "id",
+                                                                        id,
+                                                                        "type",
+                                                                        "function",
+                                                                        "function",
+                                                                        Map.of(
+                                                                                "name",
+                                                                                "read_task_material",
+                                                                                "arguments",
+                                                                                new ObjectMapper()
+                                                                                        .writeValueAsString(
+                                                                                                Map
+                                                                                                        .of(
+                                                                                                                "materialId",
+                                                                                                                file,
+                                                                                                                "offset",
+                                                                                                                0)))))),
+                                                "finish_reason",
+                                                "tool_calls"))));
+    }
+
     static volatile String summaryMode = "normal";
     static volatile java.util.concurrent.CountDownLatch summaryStarted =
             new java.util.concurrent.CountDownLatch(0);
@@ -135,6 +179,35 @@ class ConversationContextTest {
                             return reactor.core.publisher.Flux.just("[DONE]");
                         if (summaryMode.equals("hold")) return reactor.core.publisher.Flux.never();
                     }
+                    if (!summarizing && last.equals("读取两份资料"))
+                        return reactor.core.publisher.Flux.just(
+                                readChunk("large-call", firstFile), "[DONE]");
+                    if (!summarizing
+                            && last.contains("项目暗号白鹭")
+                            && messages.get(messages.size() - 1)
+                                    .path("role")
+                                    .asString()
+                                    .equals("user")
+                            && !last.equals("读取两份资料"))
+                        return reactor.core.publisher.Flux.just(
+                                readChunk("retained-call", secondFile), "[DONE]");
+                    if (last.equals("核对当前资料")) {
+                        assertThat(messages.toString())
+                                .contains("项目暗号白鹭", "retained-call", "保留页")
+                                .doesNotContain("large-call");
+                        assertThat(
+                                        messages.valueStream()
+                                                .filter(
+                                                        m ->
+                                                                m.path("tool_call_id")
+                                                                        .asString("")
+                                                                        .equals("retained-call"))
+                                                .count())
+                                .isEqualTo(1);
+                    }
+                    if (last.equals("撤回第一份资料"))
+                        assertThat(messages.toString())
+                                .doesNotContain("项目暗号白鹭", "retained-call", "保留页");
                     String reply =
                             summarizing
                                     ? (last.contains("蓝鲸项目") ? "蓝鲸项目，周五交付" : "没有项目背景")
@@ -145,6 +218,7 @@ class ConversationContextTest {
                                             : "已记录";
                     if (!summarizing && last.contains("补充说明")) reply = "已记录。".repeat(80);
                     if (!summarizing && last.contains("生成长周报")) reply = "蓝鲸项目，周五交付。".repeat(200);
+                    if (summarizing && summaryMode.equals("material")) reply = "项目暗号白鹭";
                     if (summarizing && summaryMode.equals("large")) reply = "概述".repeat(1000);
                     String chunk =
                             new ObjectMapper()
@@ -240,8 +314,21 @@ class ConversationContextTest {
                 true);
         admin.request("PUT", "/api/admin/users/" + uid + "/budget", "{\"limit\":\"5\"}", true);
         String cid = conversation(admin);
-        task(admin, cid, modelId, "蓝鲸项目，周五交付");
-        task(admin, cid, modelId, "请回忆项目与交付时间");
+        String firstTask = task(admin, cid, modelId, "蓝鲸项目，周五交付");
+        assertThat(
+                        db.queryForObject(
+                                "SELECT c.through_message_id = MAX(m.id) FROM conversation_contexts c JOIN messages m ON m.task_id=c.task_id WHERE c.task_id=? GROUP BY c.through_message_id",
+                                Integer.class,
+                                firstTask))
+                .isEqualTo(1);
+        db.update(
+                "UPDATE conversation_contexts SET context_json=JSON_EXTRACT(context_json,'$.state'),context_hash=SHA2(context_json,256) WHERE task_id=?",
+                firstTask);
+        String legacy = task(admin, cid, modelId, "请回忆项目与交付时间");
+        assertThat(
+                        admin.request("GET", "/api/tasks/" + legacy + "/diagnostics", null, false)
+                                .body())
+                .contains("RESTORED");
         var history =
                 json.readTree(
                                 admin.request(
@@ -278,6 +365,41 @@ class ConversationContextTest {
                                         true)
                                 .statusCode())
                 .isEqualTo(200);
+        String materialConversation = conversation(admin);
+        firstFile = upload(admin, "first.md");
+        secondFile = upload(admin, "second.md");
+        org.mockito.Mockito.doReturn(Map.of("text", "项目暗号白鹭" + "填充".repeat(1800)))
+                .when(parser)
+                .read(
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.eq(firstFile),
+                        org.mockito.ArgumentMatchers.eq(0));
+        org.mockito.Mockito.doReturn(Map.of("text", "保留页"))
+                .when(parser)
+                .read(
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.eq(secondFile),
+                        org.mockito.ArgumentMatchers.eq(0));
+        summaryMode = "material";
+        try {
+            taskWithFiles(
+                    admin, materialConversation, modelId, "读取两份资料", List.of(firstFile, secondFile));
+            taskWithFiles(
+                    admin, materialConversation, modelId, "核对当前资料", List.of(firstFile, secondFile));
+            String revokedFile =
+                    taskWithFiles(
+                            admin, materialConversation, modelId, "撤回第一份资料", List.of(secondFile));
+            assertThat(
+                            admin.request(
+                                            "GET",
+                                            "/api/tasks/" + revokedFile + "/diagnostics",
+                                            null,
+                                            false)
+                                    .body())
+                    .contains("SNAPSHOT_REJECTED");
+        } finally {
+            summaryMode = "normal";
+        }
         task(admin, cid, modelId, "补充说明" + "常规信息".repeat(150));
         String compacted = task(admin, cid, modelId, "请回忆项目与交付时间");
         assertThat(admin.request("GET", "/api/tasks/" + compacted + "/calls", null, false).body())
@@ -538,6 +660,43 @@ class ConversationContextTest {
                                         .body())
                         .path("items");
         assertThat(isolated.get(1).path("content").asString()).isEqualTo("没有历史");
+    }
+
+    String upload(Browser browser, String name) throws Exception {
+        var result =
+                browser.client.send(
+                        HttpRequest.newBuilder(
+                                        URI.create("http://localhost:" + port + "/api/materials"))
+                                .header("X-CSRF-TOKEN", browser.csrf)
+                                .header("Content-Type", "application/octet-stream")
+                                .header("X-File-Name", name)
+                                .POST(HttpRequest.BodyPublishers.ofString(name))
+                                .build(),
+                        ApiTestResponse.body());
+        assertThat(result.statusCode()).isEqualTo(201);
+        return json.readTree(result.body()).path("id").asString();
+    }
+
+    String taskWithFiles(
+            Browser browser, String cid, String model, String message, List<String> ids)
+            throws Exception {
+        var result =
+                browser.submitRun(
+                        cid,
+                        json.writeValueAsString(
+                                Map.of(
+                                        "requestId",
+                                        UUID.randomUUID().toString(),
+                                        "modelId",
+                                        model,
+                                        "message",
+                                        message,
+                                        "materialIds",
+                                        ids)));
+        assertThat(result.statusCode()).isEqualTo(200);
+        String id = json.readTree(result.body()).path("id").asString();
+        await(browser, id, "COMPLETED");
+        return id;
     }
 
     String conversation(Browser browser) throws Exception {

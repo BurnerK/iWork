@@ -163,15 +163,48 @@ class DocumentRevisionTest {
                         }
                         return response;
                     }
+                    if (user.equals("核对上次写入并生成新文档")) {
+                        assertThat(body.path("messages").toString())
+                                .doesNotContain("gated crash before publish");
+                        assertThat(
+                                        body.path("messages")
+                                                .valueStream()
+                                                .filter(
+                                                        m ->
+                                                                m.path("tool_call_id")
+                                                                        .asString("")
+                                                                        .equals("draft-retry"))
+                                                .map(m -> m.path("content").asString())
+                                                .toList())
+                                .singleElement()
+                                .asString()
+                                .contains("PREPARED");
+                        assertThat(
+                                        body.path("messages")
+                                                .valueStream()
+                                                .flatMap(m -> m.path("tool_calls").valueStream())
+                                                .filter(
+                                                        call ->
+                                                                call.path("id")
+                                                                        .asString()
+                                                                        .equals("draft-retry"))
+                                                .count())
+                                .isEqualTo(1);
+                    }
                     boolean source = names.contains("read_document_version"),
                             read = false,
                             prepared = false;
-                    for (var message : body.path("messages"))
+                    for (var message : body.path("messages")) {
+                        if (message.path("role").asString().equals("user")) {
+                            read = false;
+                            prepared = false;
+                        }
                         if (message.path("role").asString().equals("tool")) {
                             if (message.path("content").asString().contains("PREPARED"))
                                 prepared = true;
                             else read = true;
                         }
+                    }
                     Map<String, Object> delta;
                     String finish;
                     if (read
@@ -812,18 +845,111 @@ class DocumentRevisionTest {
                                     .count())
                     .isOne();
         }
-        var retriedDocuments =
-                json.readTree(
-                                ordinary.request(
-                                                "GET",
-                                                "/api/conversations/" + truncated + "/documents",
-                                                null,
-                                                false)
-                                        .body())
-                        .path("items");
-        assertThat(retriedDocuments.size()).isEqualTo(1);
-        assertThat(retriedDocuments.get(0).path("title").asString()).isEqualTo("项目计划");
+        int originalPort = port;
+        try (var socket = new ServerSocket(0)) {
+            port = socket.getLocalPort();
+        }
+        var child = startFixture();
+        String interrupted;
+        try {
+            interrupted = start(ordinary, truncated, model, null, "gated crash before publish");
+            org.awaitility.Awaitility.await()
+                    .atMost(java.time.Duration.ofSeconds(10))
+                    .until(
+                            () ->
+                                    db.queryForObject(
+                                                    "SELECT COUNT(*) FROM document_drafts WHERE task_id=?",
+                                                    Integer.class,
+                                                    interrupted)
+                                            == 1);
+        } finally {
+            child.destroyForcibly().waitFor();
+        }
+        child = startFixture();
+        try {
+            assertThat(ordinary.request("GET", "/api/tasks/" + interrupted, null, false).body())
+                    .contains("INTERRUPTED");
+            var subsequent = start(ordinary, truncated, model, null, "核对上次写入并生成新文档");
+            await(ordinary, subsequent);
+            var retriedDocuments =
+                    json.readTree(
+                                    ordinary.request(
+                                                    "GET",
+                                                    "/api/conversations/"
+                                                            + truncated
+                                                            + "/documents",
+                                                    null,
+                                                    false)
+                                            .body())
+                            .path("items");
+            assertThat(
+                            retriedDocuments
+                                    .valueStream()
+                                    .map(d -> d.path("taskId").asString())
+                                    .toList())
+                    .containsExactlyInAnyOrder(retryTask, subsequent);
+            assertThat(retriedDocuments.get(0).path("title").asString()).isEqualTo("项目计划");
+        } finally {
+            child.destroyForcibly().waitFor();
+            port = originalPort;
+        }
         verifyOverflowRecovery(ordinary, workerId, model);
+    }
+
+    public static void main(String[] args) {
+        new org.springframework.boot.SpringApplication(
+                        io.iwork.IWorkApplication.class, ProviderConfiguration.class)
+                .run(args);
+    }
+
+    private Process startFixture() throws Exception {
+        var launcher =
+                new ProcessBuilder(
+                        java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java")
+                                .toString(),
+                        "-cp",
+                        System.getProperty("java.class.path"),
+                        DocumentRevisionTest.class.getName());
+        var env = launcher.environment();
+        env.put("SERVER_PORT", Integer.toString(port));
+        env.put("SPRING_DATASOURCE_URL", MYSQL.getJdbcUrl());
+        env.put("SPRING_DATASOURCE_USERNAME", MYSQL.getUsername());
+        env.put("SPRING_DATASOURCE_PASSWORD", MYSQL.getPassword());
+        env.put("IWORK_REDIS_HOST", REDIS.getHost());
+        env.put("IWORK_REDIS_PORT", REDIS.getMappedPort(6379).toString());
+        env.put("IWORK_COOKIE_SECURE", "false");
+        env.put("IWORK_FILES_DIRECTORY", "target/document-revision-files");
+        env.put(
+                "IWORK_MODEL_MASTER_KEY",
+                ApiTestResponse.MODEL_MASTER_KEY_PROPERTY.split("=", 2)[1]);
+        var child =
+                launcher.redirectErrorStream(true)
+                        .redirectOutput(
+                                ProcessBuilder.Redirect.appendTo(
+                                        java.nio.file.Path.of(
+                                                        "target",
+                                                        "context-restart-" + port + ".log")
+                                                .toFile()))
+                        .start();
+        try {
+            var browser = new Browser();
+            org.awaitility.Awaitility.await()
+                    .atMost(java.time.Duration.ofSeconds(30))
+                    .ignoreExceptions()
+                    .until(
+                            () ->
+                                    browser.request(
+                                                            "GET",
+                                                            "/actuator/health/readiness",
+                                                            null,
+                                                            false)
+                                                    .statusCode()
+                                            == 200);
+            return child;
+        } catch (Throwable failure) {
+            child.destroyForcibly().waitFor();
+            throw failure;
+        }
     }
 
     private void verifyOverflowRecovery(Browser ordinary, String workerId, String model)

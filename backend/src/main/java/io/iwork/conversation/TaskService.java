@@ -1114,7 +1114,8 @@ public class TaskService implements ApplicationRunner {
                         replyBuffer.prefix,
                         recordReply(replyBuffer),
                         progress -> recordTool(task.id(), replyBuffer, progress),
-                        replyBuffer.pending);
+                        replyBuffer.pending,
+                        new java.util.concurrent.atomic.AtomicReference<>());
         launch(input);
     }
 
@@ -1243,7 +1244,8 @@ public class TaskService implements ApplicationRunner {
                 replyBuffer.prefix,
                 recordReply(replyBuffer),
                 progress -> recordTool(task.id(), replyBuffer, progress),
-                replyBuffer.pending);
+                replyBuffer.pending,
+                new java.util.concurrent.atomic.AtomicReference<>());
     }
 
     private void execute(TaskRunner.Input input) {
@@ -1343,6 +1345,8 @@ public class TaskService implements ApplicationRunner {
                     db.update(
                             "UPDATE tasks SET status='COMPLETED',updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",
                             input.taskId());
+                    var saveContext = input.saveContext().get();
+                    if (saveContext != null) saveContext.run();
                     db.update(
                             "UPDATE conversations SET updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",
                             input.conversationId());
@@ -1527,7 +1531,9 @@ public class TaskService implements ApplicationRunner {
                                                 partial,
                                                 recordReply(buffer),
                                                 progress -> recordTool(id, buffer, progress),
-                                                buffer.pending);
+                                                buffer.pending,
+                                                new java.util.concurrent.atomic
+                                                        .AtomicReference<>());
                                 return get(live, id);
                             });
         } catch (RuntimeException failure) {

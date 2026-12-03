@@ -33,9 +33,12 @@ public class ConversationContext {
         this.models = models;
     }
 
-    public record Prepared(AgentState state, long through, String historyHash) {}
+    public record Prepared(AgentState state, Set<String> grants) {}
 
-    public Prepared load(TaskRunner.Input input) {
+    private static final tools.jackson.databind.ObjectMapper JSON =
+            new tools.jackson.databind.ObjectMapper();
+
+    public Prepared load(TaskRunner.Input input, Set<String> currentGrants) {
         var snapshots =
                 db.queryForList(
                         "SELECT c.* FROM conversation_contexts c JOIN tasks t ON t.id=c.task_id WHERE c.owner_id=? AND c.conversation_id=? AND t.owner_id=c.owner_id AND t.conversation_id=c.conversation_id AND t.status='COMPLETED' ORDER BY c.created_at DESC LIMIT 1",
@@ -44,18 +47,15 @@ public class ConversationContext {
         var snapshot = snapshots.isEmpty() ? null : snapshots.getFirst();
         long mark =
                 snapshot == null ? 0 : ((Number) snapshot.get("through_message_id")).longValue();
-        var digest = digest();
         var prefix = digest();
         var rebuilt = new ArrayList<Msg>();
         var tail = new ArrayList<Msg>();
-        long[] through = {0}, rebuiltBytes = {0}, tailBytes = {0};
+        long[] rebuiltBytes = {0}, tailBytes = {0};
         boolean[] foundMark = {mark == 0};
         attempts.forEachCompletedMessage(
                 input.caller().id(),
                 input.conversationId(),
                 message -> {
-                    add(digest, message);
-                    through[0] = message.id();
                     if (message.id() <= mark) add(prefix, message);
                     if (message.id() == mark) foundMark[0] = true;
                     var value =
@@ -81,6 +81,7 @@ public class ConversationContext {
                         .sessionId(input.conversationId())
                         .build();
         boolean restored = false;
+        var grants = new HashSet<String>();
         // 快照已包含截至该消息的上下文。只有这段历史的校验值一致，才从下一条消息接着读。
         if (snapshot != null
                 && foundMark[0]
@@ -89,21 +90,25 @@ public class ConversationContext {
             if (encoded.length() <= 2 * 1024 * 1024
                     && hash(encoded).equals(snapshot.get("context_hash"))) {
                 try {
-                    var saved = AgentState.fromJsonString(encoded);
+                    var envelope = JSON.readTree(encoded);
+                    boolean legacy = !envelope.has("version");
+                    if (!legacy
+                            && (envelope.path("version").asInt() != 2
+                                    || !envelope.path("grants").isArray()))
+                        throw new IllegalArgumentException("Invalid context format");
+                    var required = new HashSet<String>();
+                    if (!legacy)
+                        for (var grant : envelope.path("grants")) required.add(grant.asString());
+                    var saved =
+                            AgentState.fromJsonString(
+                                    legacy ? encoded : envelope.path("state").toString());
                     if (input.caller().id().equals(saved.getUserId())
                             && input.conversationId().equals(saved.getSessionId())
-                            && saved.getContext().stream()
-                                    .allMatch(
-                                            m ->
-                                                    (m.getRole() == MsgRole.USER
-                                                                    || m.getRole()
-                                                                            == MsgRole.ASSISTANT)
-                                                            && m.getContent().stream()
-                                                                    .allMatch(
-                                                                            b ->
-                                                                                    b
-                                                                                            instanceof
-                                                                                            TextBlock))) {
+                            && currentGrants.containsAll(required)
+                            && (!legacy || saved.getSummary().isEmpty())
+                            && completeHistory(
+                                    saved.getContext(), legacy ? Set.of() : currentGrants)) {
+                        grants.addAll(required);
                         state.contextMutable().addAll(saved.getContext());
                         state.setSummary(saved.getSummary());
                         restored = true;
@@ -121,7 +126,50 @@ public class ConversationContext {
             throw new ApiFailure(413, "context_history_limit");
         state.contextMutable().addAll(restored ? tail : rebuilt);
         summaryState(input, "NOT_NEEDED");
-        return new Prepared(state, through[0], hex(digest.digest()));
+        return new Prepared(state, grants);
+    }
+
+    private static boolean completeHistory(List<Msg> messages, Set<String> grants) {
+        var pending = new LinkedHashMap<String, String>();
+        for (var message : messages) {
+            if (message.getRole() == MsgRole.TOOL) {
+                if (message.getContent().size() != 1
+                        || !(message.getContent().getFirst() instanceof ToolResultBlock result)
+                        || pending.isEmpty()
+                        || !pending.firstEntry().getKey().equals(result.getId())
+                        || !pending.remove(result.getId()).equals(result.getName())
+                        || result.isSuspended()
+                        || result.getState() == ToolResultState.RUNNING
+                        || result.getState() == ToolResultState.INTERRUPTED) return false;
+            } else {
+                if (!pending.isEmpty()
+                        || (message.getRole() != MsgRole.USER
+                                && message.getRole() != MsgRole.ASSISTANT)) return false;
+                for (var block : message.getContent()) {
+                    if (block instanceof TextBlock) continue;
+                    if (!(block instanceof ToolUseBlock call)
+                            || message.getRole() != MsgRole.ASSISTANT
+                            || call.getId() == null
+                            || !grants.contains("tool/" + call.getName())
+                            || pending.put(call.getId(), call.getName()) != null) return false;
+                    if ("read_task_material".equals(call.getName())) {
+                        var material = call.getInput().get("materialId");
+                        if (material == null && call.getContent() != null) {
+                            try {
+                                material =
+                                        JSON.readTree(call.getContent())
+                                                .path("materialId")
+                                                .asString();
+                            } catch (tools.jackson.core.JacksonException malformed) {
+                                return false;
+                            }
+                        }
+                        if (!grants.contains("material/" + material)) return false;
+                    }
+                }
+            }
+        }
+        return pending.isEmpty();
     }
 
     private Flux<ChatResponse> summarize(Model model, String history, int limit) {
@@ -307,18 +355,71 @@ public class ConversationContext {
                 input.taskId());
     }
 
-    public void save(TaskRunner.Input input, Prepared prepared) {
-        String encoded = prepared.state().toJson();
+    public void save(TaskRunner.Input input, AgentState state, Set<String> grants) {
+        var digest = digest();
+        TaskAttempts.CompletedMessage[] last = {null};
+        attempts.forEachCompletedMessage(
+                input.caller().id(),
+                input.conversationId(),
+                message -> {
+                    last[0] = message;
+                    add(digest, message);
+                });
+        var messages = new ArrayList<Msg>();
+        for (var message : state.getContext()) {
+            var blocks =
+                    message.getContent().stream()
+                            .filter(block -> !(block instanceof ThinkingBlock))
+                            .toList();
+            if (!blocks.isEmpty())
+                messages.add(
+                        Msg.builder()
+                                .id(message.getId())
+                                .role(message.getRole())
+                                .name(message.getName())
+                                .content(blocks)
+                                .build());
+        }
+        if (last[0] == null
+                || !"assistant".equals(last[0].role())
+                || messages.isEmpty()
+                || messages.getLast().getRole() != MsgRole.ASSISTANT
+                || !completeHistory(messages, grants)) return;
+        if (!last[0].content().equals(messages.getLast().getTextContent()))
+            messages.set(
+                    messages.size() - 1,
+                    Msg.builder()
+                            .name("assistant")
+                            .role(MsgRole.ASSISTANT)
+                            .textContent(last[0].content())
+                            .build());
+        var portable =
+                AgentState.builder()
+                        .userId(input.caller().id())
+                        .sessionId(input.conversationId())
+                        .context(messages)
+                        .summary(state.getSummary())
+                        .build();
+        String encoded =
+                JSON.writeValueAsString(
+                        Map.of(
+                                "version",
+                                2,
+                                "grants",
+                                grants,
+                                "state",
+                                JSON.readTree(portable.toJson())));
+        if (encoded.getBytes(StandardCharsets.UTF_8).length > 2 * 1024 * 1024) return;
         db.update(
                 "INSERT INTO conversation_contexts(task_id,owner_id,conversation_id,through_message_id,history_hash,context_json,context_hash,summary) VALUES(?,?,?,?,?,?,?,?)",
                 input.taskId(),
                 input.caller().id(),
                 input.conversationId(),
-                prepared.through(),
-                prepared.historyHash(),
+                last[0].id(),
+                hex(digest.digest()),
                 encoded,
                 hash(encoded),
-                prepared.state().getSummary());
+                state.getSummary());
     }
 
     private static MessageDigest digest() {

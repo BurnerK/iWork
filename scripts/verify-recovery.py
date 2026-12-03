@@ -170,7 +170,8 @@ try:
             until(lambda: any(c['inputTokens'] == 23 and c['outputTokens'] == 11 for c in request('GET', '/api/tasks/' + task + '/calls')))
         else:
             until(lambda: request('GET', '/api/test/ready/' + task)['ready'])
-            assert sql("SELECT COUNT(*) FROM conversation_contexts WHERE task_id='" + task + "'") == '1'
+            assert sql("SELECT COUNT(*) FROM document_drafts WHERE task_id='" + task + "'") == '1'
+            assert sql("SELECT COUNT(*) FROM conversation_contexts WHERE task_id='" + task + "'") == '0'
         kill()
         start()
         first = recovered(item)
