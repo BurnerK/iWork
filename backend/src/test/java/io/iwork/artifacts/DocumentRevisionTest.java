@@ -498,6 +498,22 @@ class DocumentRevisionTest {
                                         revised)))
                 .isFalse();
         verifyRemovedRevisionDoesNotLinkSource(admin, model, id);
+        String background =
+                json.readTree(
+                                admin.submitRun(
+                                                first,
+                                                json.writeValueAsString(
+                                                        Map.of(
+                                                                "requestId",
+                                                                "long-background",
+                                                                "modelId",
+                                                                model,
+                                                                "message",
+                                                                "常规背景".repeat(850))))
+                                        .body())
+                        .path("id")
+                        .asString();
+        await(admin, background);
         admin.request(
                 "PUT",
                 "/api/admin/models/" + model,
@@ -520,30 +536,14 @@ class DocumentRevisionTest {
                                 "contextWindow",
                                 16384)),
                 true);
-        String background =
-                json.readTree(
-                                admin.submitRun(
-                                                first,
-                                                json.writeValueAsString(
-                                                        Map.of(
-                                                                "requestId",
-                                                                "long-background",
-                                                                "modelId",
-                                                                model,
-                                                                "message",
-                                                                "常规背景".repeat(500))))
-                                        .body())
-                        .path("id")
-                        .asString();
-        await(admin, background);
         String compacted = start(admin, first, model, id);
         await(admin, compacted);
         var calls =
                 json.readTree(
                         admin.request("GET", "/api/tasks/" + compacted + "/calls", null, false)
                                 .body());
-        assertThat(calls.size()).isEqualTo(4);
-        assertThat(calls.toString()).contains("SUMMARY");
+        assertThat(calls.valueStream().map(call -> call.path("purpose").asString()).toList())
+                .containsExactlyInAnyOrder("SUMMARY", "MAIN", "MAIN", "MAIN");
         assertThat(
                         db.queryForObject(
                                 "SELECT base_version_id FROM document_versions WHERE task_id=?",
