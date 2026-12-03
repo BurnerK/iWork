@@ -100,6 +100,8 @@ class ModelExecutionTest {
     record ProviderRequest(String url, String authorization) {}
 
     static volatile ProviderRequest lastProviderRequest;
+    static final java.util.concurrent.atomic.AtomicBoolean stalled =
+            new java.util.concurrent.atomic.AtomicBoolean();
     static volatile java.util.concurrent.CountDownLatch backoffRequest =
             new java.util.concurrent.CountDownLatch(0);
     static final java.util.concurrent.atomic.AtomicInteger transientRequests =
@@ -272,7 +274,8 @@ class ModelExecutionTest {
                         return reactor.core.publisher.Flux.just(content, usage)
                                 .concatWith(reactor.core.publisher.Flux.never())
                                 .doOnCancel(cancellations::incrementAndGet);
-                    if (current.contains("hold"))
+                    if (current.contains("hold")
+                            && (!current.contains("hold timeout") || !stalled.getAndSet(true)))
                         return reactor.core.publisher.Flux.just(content)
                                 .concatWith(reactor.core.publisher.Flux.never())
                                 .doOnCancel(cancellations::incrementAndGet);
@@ -705,8 +708,8 @@ class ModelExecutionTest {
             var timedOut = submit(admin, cid, modelId, "hold timeout");
             awaitOpenCall(admin, timedOut);
             Thread.sleep(io.iwork.model.GovernedModel.EXECUTION.getTimeout());
-            awaitStatus(admin, timedOut, "FAILED");
-            assertThat(requests.get()).isEqualTo(count + 1);
+            awaitStatus(admin, timedOut, "COMPLETED");
+            assertThat(requests.get()).isEqualTo(count + 2);
             count = requests.get();
         }
         var continued = submit(admin, cid, modelId, "continued-rounds");
