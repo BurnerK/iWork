@@ -129,7 +129,7 @@ public class HarnessTaskRunner implements TaskRunner {
                                                         request.options()));
                                     }
                                 })
-                        .middleware(new TurnCompaction(conversations, input, prepared))
+                        .middleware(new TurnCompaction(conversations, input, prepared, mainModel))
                         .middleware(new TruncatedToolBatch(mainModel))
                         .toolkit(toolkit)
                         .hook(
