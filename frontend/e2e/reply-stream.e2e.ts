@@ -496,7 +496,7 @@ for (const action of ['answer', 'queue', 'both'] as const) {
     }
     await page.keyboard.press('Space')
     await expect(paused).toBeHidden()
-    await expect(page.getByRole('button', { name: '资料', exact: true })).toBeFocused()
+    await expect(page.getByRole('button', { name: '上传文件', exact: true })).toBeFocused()
     if (action === 'both') {
       await expect(page.getByRole('button', { name: '暂停回答', exact: true })).toBeEnabled()
       await expect(mailPrompt).toBeHidden()

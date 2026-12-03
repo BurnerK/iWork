@@ -180,6 +180,19 @@ const queuedItems = ref<QueuedItem[]>([]),
   queueResumeButton = ref<HTMLButtonElement>(),
   queueSummary = ref<HTMLElement>(),
   messageInput = ref<HTMLTextAreaElement>()
+const restoreQueueFocus = ref(false)
+watch(
+  [restoreQueueFocus, busy],
+  () => {
+    if (!restoreQueueFocus.value || busy.value) return
+    restoreQueueFocus.value = false
+    if (document.activeElement !== document.body) return
+    const target = [materialsToggle.value, messageInput.value].find((el) => el && !el.disabled)
+    const focusTarget = target ?? thread.value
+    focusTarget?.focus()
+  },
+  { flush: 'post' }
+)
 let queueRevision = 0
 const labels: Record<string, string> = {
   FAILED: '失败',
@@ -334,7 +347,7 @@ async function load() {
         document.activeElement === queueResumeButton.value &&
         (!recent.queuePaused || !recent.queuedItems.length)
       ) {
-        materialsToggle.value?.focus()
+        restoreQueueFocus.value = true
       }
       queuedItems.value = recent.queuedItems
       queuePaused.value = recent.queuePaused
