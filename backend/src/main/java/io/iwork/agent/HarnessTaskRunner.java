@@ -187,7 +187,11 @@ public class HarnessTaskRunner implements TaskRunner {
             var message = userMessage(input.prompt());
             // Harness 的文本增量也包含带生成原因的中间输出，回复流只接收未带该标记的正文。
             Msg reply;
-            List<Msg> messages = List.of(message);
+            String initialSteering = input.pending().next(true);
+            List<Msg> messages =
+                    initialSteering == null
+                            ? List.of(message)
+                            : List.of(message, userMessage(initialSteering));
             boolean toolRound;
             do {
                 reply =

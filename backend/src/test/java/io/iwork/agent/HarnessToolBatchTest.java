@@ -314,6 +314,22 @@ class HarnessToolBatchTest {
     }
 
     @Test
+    void steeringAlreadyWaitingAtStartJoinsTheInitialPrompt() {
+        input.pending().offer(TaskRunner.InputKind.STEERING, "提前补充");
+        var requests = new ArrayList<List<String>>();
+        run(
+                (messages, tools) -> {
+                    requests.add(
+                            messages.stream()
+                                    .filter(m -> m.getRole() == MsgRole.USER)
+                                    .map(Msg::getTextContent)
+                                    .toList());
+                    return List.of(TextBlock.builder().text("完成").build());
+                });
+        assertThat(requests).containsExactly(List.of("用户提问", "提前补充"));
+    }
+
+    @Test
     void racingTheFinalBoundaryEitherContinuesOrRejectsTheInput() throws Exception {
         try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             for (int attempt = 0; attempt < 100; attempt++) {
