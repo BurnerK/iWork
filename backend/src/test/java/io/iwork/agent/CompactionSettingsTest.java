@@ -75,14 +75,20 @@ class CompactionSettingsTest {
     }
 
     @Test
-    void recentBoundaryKeepsTheWholeGroupThatReachesOrCrossesIt() {
+    void recentBoundarySelectsTheNextValidMessageOrTheLastCall() {
         var user = Msg.builder().role(MsgRole.USER).textContent("问题").build();
         var assistant = Msg.builder().role(MsgRole.ASSISTANT).textContent("调用").build();
         var receipt = Msg.builder().role(MsgRole.TOOL).textContent("receipt ".repeat(300)).build();
         var messages = List.of(user, assistant, receipt, user);
         var last = 1;
         assertThat(ConversationContext.recentCut(messages, last)).isEqualTo(3);
-        assertThat(ConversationContext.recentCut(messages, last + 1)).isEqualTo(1);
+        assertThat(ConversationContext.recentCut(messages, last + 1)).isEqualTo(3);
+        assertThat(
+                        ConversationContext.recentCut(
+                                List.of(user, assistant, receipt, assistant), last + 1))
+                .isEqualTo(3);
+        assertThat(ConversationContext.recentCut(List.of(user, assistant, receipt), last + 1))
+                .isEqualTo(1);
         assertThat(ConversationContext.recentCut(messages, 20000)).isZero();
     }
 }

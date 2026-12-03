@@ -16,7 +16,7 @@
 
 每次请求主模型前，iWork 采用 Pi v1.7.0 的触发规则。上下文 token 数严格大于模型窗口减去 `reserveTokens` 时才触发，默认预留 16,384。估算从最近一次有效的供应商总用量开始，加上此后各条消息的估算值。压缩之前或其他任务的用量已失效，此时重新估算当前请求。文本和工具参数按 UTF-16 长度折算，每条消息除以四后向上取整。AgentScope 的输入用量已含缓存，输出用量已含推理，两者相加即总量。[Pi 用量估算与触发](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/compaction/compaction.ts#L136-L270)
 
-从末尾向前累加消息，保留刚好达到或跨过 `keepRecentTokens` 的消息，默认目标为 20,000。同一批工具调用和回执整体保留。全部历史都在保留范围内时没有可摘要的前缀。独立的逐调用字节硬上限仍约束实际请求。原请求超过硬上限时可以把更早的整批消息纳入摘要，摘要合并后仍超限就停止发送。[Pi 默认值](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/settings-defaults.ts) · [Pi 保留边界](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/compaction/compaction.ts#L791-L821)
+从末尾向前累加消息，默认保留目标为 20,000 tokens。达到或跨过 `keepRecentTokens` 的位置若为用户或助手消息，就从该条开始保留；若为工具回执，就从其后的第一条用户或助手消息开始保留。回执之后没有候选消息时，从发起该批调用的助手消息开始保留。同一批调用与回执始终位于切点的同一侧。全部历史都在保留范围内时没有可摘要的前缀。独立的逐调用字节硬上限仍约束实际请求。原请求超过硬上限时可以把更早的整批消息纳入摘要，摘要合并后仍超限就停止发送。[Pi 默认值](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/settings-defaults.ts) · [Pi 保留边界](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/compaction/compaction.ts#L791-L821)
 
 两个设置分别按模型覆盖、全局设置、内置默认值取值。小窗口模型需显式选取适合的预留量和保留量。下面是 Spring 外部配置示例，模型键替换为 iWork 模型管理返回的 ID。[Pi 设置解析顺序](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/settings-manager.ts#L865-L908)
 

@@ -214,6 +214,43 @@ class HarnessToolBatchTest {
     }
 
     @Test
+    void sdkKeepsTheSelectedAssistantAndNewUserVerbatimAfterSummarizingAnEarlierToolPair() {
+        overrides = Map.of("model", new CompactionSettings.Tokens(window, 3));
+        initialHistory =
+                List.of(
+                        Msg.builder().role(MsgRole.USER).textContent("早先的问题").build(),
+                        Msg.builder()
+                                .role(MsgRole.ASSISTANT)
+                                .content(List.of(read("old", "0")))
+                                .build(),
+                        Msg.builder()
+                                .role(MsgRole.TOOL)
+                                .content(
+                                        List.of(
+                                                new ToolResultBlock(
+                                                        "old",
+                                                        "read_task_material",
+                                                        TextBlock.builder()
+                                                                .text("早先的回执".repeat(200))
+                                                                .build())))
+                                .build(),
+                        Msg.builder().role(MsgRole.ASSISTANT).textContent("结论").build());
+        run(
+                (messages, tools) -> {
+                    assertThat(messages).hasSize(4);
+                    assertThat(messages.get(1).getTextContent()).contains("已读文件摘要");
+                    assertThat(messages.get(2).getRole()).isEqualTo(MsgRole.ASSISTANT);
+                    assertThat(messages.get(2).getTextContent()).isEqualTo("结论");
+                    assertThat(messages.get(3).getTextContent()).isEqualTo("用户提问");
+                    return List.of(TextBlock.builder().text("完成").build());
+                });
+        verify(summary).stream(
+                argThat(messages -> messages.getLast().getTextContent().contains("早先的回执")),
+                isNull(),
+                isNull());
+    }
+
+    @Test
     void usagePlusNewReceiptsTriggersOnceAndKeepsTheRecentCallTogether() {
         keepRecent = 1;
         reportedUsage.add(ChatUsage.builder().inputTokens(27800).outputTokens(10).build());
