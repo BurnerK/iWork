@@ -149,9 +149,27 @@ class ModelExecutionTest {
                                     .role(io.agentscope.core.message.MsgRole.USER)
                                     .textContent("摘要")
                                     .build();
-                    for (int i = 0; i < 4; i++)
+                    for (int i = 0; i < 2; i++)
                         models.forTask(input, "SUMMARY").stream(List.of(message), List.of(), null)
                                 .blockLast();
+                    assertThat(
+                                    org.assertj.core.api.Assertions.catchThrowable(
+                                            () ->
+                                                    models.forTask(input, "SUMMARY").stream(
+                                                                    List.of(message),
+                                                                    List.of(),
+                                                                    null)
+                                                            .blockLast()))
+                            .hasMessageContaining("model_attempt_limit");
+                    var tool =
+                            io.agentscope.core.model.ToolSchema.builder()
+                                    .name("web_search")
+                                    .description("搜索网页")
+                                    .build();
+                    models.forTask(input, "MAIN").stream(List.of(message), List.of(tool), null)
+                            .blockLast();
+                    models.forTask(input, "MAIN").stream(List.of(message), List.of(), null)
+                            .blockLast();
                 }
                 return reply;
             };

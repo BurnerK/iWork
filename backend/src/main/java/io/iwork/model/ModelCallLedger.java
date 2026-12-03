@@ -13,6 +13,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @org.springframework.core.annotation.Order(1)
 public class ModelCallLedger implements ApplicationRunner {
+    public static final int MAX_CALLS = 4;
     public static final int MAX_OUTPUT = 2048;
 
     public static int inputByteLimit(int window) {
@@ -42,7 +43,8 @@ public class ModelCallLedger implements ApplicationRunner {
             String baseUrl,
             String modelName,
             String apiKeyCiphertext,
-            String publicReasoning) {}
+            String publicReasoning,
+            boolean finalCall) {}
 
     private static BigDecimal cost(
             long input, long output, BigDecimal inputPrice, BigDecimal outputPrice) {
@@ -70,11 +72,14 @@ public class ModelCallLedger implements ApplicationRunner {
                     if (task.isEmpty() || !task.getFirst().equals("RUNNING"))
                         throw new ApiFailure(409, "task_not_running");
                     authorization.require(input.caller().id(), input.modelId());
-                    if (db.queryForObject(
+                    int used =
+                            db.queryForObject(
                                     "SELECT COUNT(*) FROM model_calls WHERE task_id=?",
                                     Integer.class,
-                                    input.taskId())
-                            >= 4) throw new ApiFailure(429, "model_attempt_limit");
+                                    input.taskId());
+                    boolean finalCall = used == MAX_CALLS - 1;
+                    if (used >= MAX_CALLS || finalCall && !purpose.equals("MAIN"))
+                        throw new ApiFailure(429, "model_attempt_limit");
                     var model = db.queryForMap("SELECT * FROM models WHERE id=?", input.modelId());
                     var modelId = (String) model.get("id");
                     var window = (Number) model.get("context_window");
@@ -121,7 +126,8 @@ public class ModelCallLedger implements ApplicationRunner {
                             (String) model.get("base_url"),
                             (String) model.get("model_name"),
                             (String) model.get("api_key_ciphertext"),
-                            (String) model.get("public_reasoning"));
+                            (String) model.get("public_reasoning"),
+                            finalCall);
                 });
     }
 

@@ -190,7 +190,10 @@ public class GovernedModel {
                                                 .httpTransport(observed)
                                                 .generateOptions(options)
                                                 .build();
-                                return upstream.stream(messages, tools, options)
+                                return upstream.stream(
+                                                messages,
+                                                call.finalCall() ? List.of() : tools,
+                                                options)
                                         .takeUntilOther(
                                                 Mono.delay(Duration.ofSeconds(120))
                                                         .flatMap(

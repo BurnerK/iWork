@@ -99,7 +99,7 @@ public class HarnessTaskRunner implements TaskRunner {
                                         + input.instructions())
                         .model(mainModel)
                         .toolkit(toolkit)
-                        .maxIters(4)
+                        .maxIters(ModelCallLedger.MAX_CALLS)
                         .maxRetries(1)
                         .modelExecutionConfig(GovernedModel.EXECUTION)
                         .stateStore(store)
