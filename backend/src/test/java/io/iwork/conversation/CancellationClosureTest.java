@@ -226,12 +226,17 @@ public class CancellationClosureTest {
                     boolean source = names.contains("read_document_version"),
                             read = false,
                             prepared = false;
-                    for (var message : body.path("messages"))
+                    for (var message : body.path("messages")) {
+                        if (message.path("role").asString().equals("user")) {
+                            read = false;
+                            prepared = false;
+                        }
                         if (message.path("role").asString().equals("tool")) {
                             if (message.path("content").asString().contains("PREPARED"))
                                 prepared = true;
                             else read = true;
                         }
+                    }
                     Map<String, Object> delta;
                     String finish;
                     if (prepared) {

@@ -540,8 +540,11 @@ public class PersonalAgentTest {
                     for (var message : body.path("messages")) {
                         if (message.path("role").asString().equals("system"))
                             system = message.path("content").asString();
-                        if (message.path("role").asString().equals("user"))
+                        if (message.path("role").asString().equals("user")) {
                             user = message.path("content").asString();
+                            read = false;
+                            prepared = false;
+                        }
                         if (message.path("role").asString().equals("tool")) {
                             if (message.path("content").asString().contains("PREPARED"))
                                 prepared = true;
