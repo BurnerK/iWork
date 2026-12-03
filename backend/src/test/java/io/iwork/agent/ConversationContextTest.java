@@ -143,6 +143,7 @@ class ConversationContextTest {
                                                     ? "蓝鲸项目，周五交付"
                                                     : "没有历史")
                                             : "已记录";
+                    if (!summarizing && last.contains("补充说明")) reply = "已记录。".repeat(80);
                     if (!summarizing && last.contains("生成长周报")) reply = "蓝鲸项目，周五交付。".repeat(200);
                     if (summarizing && summaryMode.equals("large")) reply = "概述".repeat(1000);
                     String chunk =

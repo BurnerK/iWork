@@ -97,6 +97,7 @@ public class HarnessTaskRunner implements TaskRunner {
                                         preparedDocument,
                                         input.instructions()))
                         .model(mainModel)
+                        .middleware(new TurnCompaction(conversations, input, prepared))
                         .middleware(new TruncatedToolBatch(mainModel))
                         .toolkit(toolkit)
                         .hook(

@@ -37,6 +37,11 @@ class HarnessToolBatchTest {
                     (r, b, k, d) -> {},
                     progress::add);
 
+    final Deque<ChatUsage> reportedUsage = new ArrayDeque<>();
+    final GovernedModel.TaskModel summary = mock();
+
+    boolean summaryFails;
+
     String run(BiFunction<List<Msg>, List<ToolSchema>, List<ContentBlock>> script) {
         GovernedModel models = mock();
         when(models.forTask(input, "MAIN"))
@@ -55,6 +60,7 @@ class HarnessToolBatchTest {
                                         ChatResponse.builder()
                                                 .id(UUID.randomUUID().toString())
                                                 .content(blocks)
+                                                .usage(reportedUsage.poll())
                                                 .finishReason(
                                                         blocks.getFirst() instanceof ToolUseBlock
                                                                 ? "tool_calls"
@@ -65,13 +71,32 @@ class HarnessToolBatchTest {
         SearchSettingsService search = mock();
         when(search.forTask()).thenReturn(new WebSearch(null, "", "", ""));
         when(search.fetchForTask()).thenReturn(new WebFetch(null, "", ""));
-        ConversationContext context = mock();
-        when(context.load(input))
+        var db = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        when(db.queryForObject(startsWith("SELECT context_window"), eq(Integer.class), eq("model")))
+                .thenReturn(32000);
+        when(models.forTask(input, "SUMMARY")).thenReturn(summary);
+        when(summary.stream(anyList(), isNull(), isNull()))
                 .thenReturn(
+                        summaryFails
+                                ? Flux.error(
+                                        new IllegalArgumentException("summary fixture unavailable"))
+                                : Flux.just(
+                                        ChatResponse.builder()
+                                                .content(
+                                                        List.of(
+                                                                TextBlock.builder()
+                                                                        .text("已读文件摘要")
+                                                                        .build()))
+                                                .build()));
+        ConversationContext context = spy(new ConversationContext(db, mock(), models));
+        doReturn(
                         new ConversationContext.Prepared(
                                 AgentState.builder().userId("owner").sessionId("session").build(),
                                 0,
-                                ""));
+                                ""))
+                .when(context)
+                .load(input);
+        doNothing().when(context).save(any(), any());
         when(parsing.attachments(input)).thenReturn(List.of(Map.of("id", "file", "name", "已授权文件")));
         return new HarnessTaskRunner(
                         models,
@@ -106,6 +131,97 @@ class HarnessToolBatchTest {
         assertThat(reply).isEqualTo("完成");
         assertThat(progress).isEmpty();
         verify(parsing, never()).read(any(), any(), anyInt());
+        verifyNoInteractions(summary);
+    }
+
+    @Test
+    void largeToolResultIsSummarizedBeforeNextReasoningWithoutRepeatingTheRead() {
+        when(parsing.read(input, "file", 0)).thenReturn(Map.of("text", "material".repeat(5500)));
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        run(
+                (messages, tools) -> {
+                    if (calls.incrementAndGet() == 1) return List.of(read("large", "0"));
+                    assertThat(messages)
+                            .extracting(Msg::getTextContent)
+                            .anySatisfy(text -> assertThat(text).contains("已读文件摘要"));
+                    assertThat(GovernedModel.inputBytes(messages, tools)).isLessThan(32000);
+                    return List.of(TextBlock.builder().text("完成").build());
+                });
+        verify(parsing).read(input, "file", 0);
+    }
+
+    @Test
+    void usagePlusNewReceiptsTriggersOnceAndKeepsTheRecentCallTogether() {
+        reportedUsage.add(ChatUsage.builder().inputTokens(27800).outputTokens(10).build());
+        when(parsing.read(input, "file", 0)).thenReturn(Map.of("text", "page ".repeat(300)));
+        when(parsing.read(input, "file", 1)).thenReturn(Map.of("text", "第二页"));
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        run(
+                (messages, tools) -> {
+                    int round = calls.incrementAndGet();
+                    if (round == 1) return List.of(read("first", "0"));
+                    if (round == 2) {
+                        assertThat(messages.get(1).getTextContent()).contains("已读文件摘要");
+                        assertThat(
+                                        messages.get(2)
+                                                .getContentBlocks(ToolUseBlock.class)
+                                                .getFirst()
+                                                .getId())
+                                .isEqualTo("first");
+                        assertThat(
+                                        messages.get(3)
+                                                .getContentBlocks(ToolResultBlock.class)
+                                                .getFirst()
+                                                .getId())
+                                .isEqualTo("first");
+                        return List.of(read("second", "1"));
+                    }
+                    return List.of(TextBlock.builder().text("完成").build());
+                });
+        verify(summary).stream(anyList(), isNull(), isNull());
+        assertThat(calls).hasValue(3);
+    }
+
+    @Test
+    void bothRecentBatchesSurviveWhenTheyFitInTheRetentionBudget() {
+        reportedUsage.add(ChatUsage.builder().inputTokens(100).outputTokens(5).build());
+        reportedUsage.add(ChatUsage.builder().inputTokens(29000).outputTokens(5).build());
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        when(parsing.read(eq(input), eq("file"), anyInt())).thenReturn(Map.of("text", "页"));
+        run(
+                (messages, tools) -> {
+                    int round = calls.incrementAndGet();
+                    if (round <= 2) return List.of(read("read-" + round, Integer.toString(round)));
+                    assertThat(messages.get(1).getTextContent()).contains("已读文件摘要");
+                    assertThat(
+                                    messages.stream()
+                                            .flatMap(
+                                                    m ->
+                                                            m
+                                                                    .getContentBlocks(
+                                                                            ToolResultBlock.class)
+                                                                    .stream())
+                                            .map(ToolResultBlock::getId))
+                            .containsExactly("read-1", "read-2");
+                    return List.of(TextBlock.builder().text("完成").build());
+                });
+    }
+
+    @Test
+    void failedSummaryOfAnOversizedResultStopsBeforeAnotherMainCall() {
+        summaryFails = true;
+        when(parsing.read(input, "file", 0)).thenReturn(Map.of("text", "material".repeat(5500)));
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                run(
+                                        (messages, tools) -> {
+                                            calls.incrementAndGet();
+                                            return List.of(read("large", "0"));
+                                        }))
+                .hasMessageContaining("context_compaction_failed");
+        assertThat(calls).hasValue(1);
+        verify(parsing).read(input, "file", 0);
     }
 
     @org.junit.jupiter.params.ParameterizedTest
