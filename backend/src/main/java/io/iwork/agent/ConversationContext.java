@@ -282,6 +282,9 @@ public class ConversationContext {
             if (chars == 0) continue;
             recent += TurnCompaction.estimateTextTokens(chars);
             if (recent >= keepTokens) {
+                for (int next = i; next < history.size(); next++) {
+                    if (history.get(next).getRole() != MsgRole.TOOL) return next;
+                }
                 while (i > 0 && history.get(i).getRole() == MsgRole.TOOL) i--;
                 return i;
             }
