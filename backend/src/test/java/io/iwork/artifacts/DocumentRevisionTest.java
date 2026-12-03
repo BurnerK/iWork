@@ -164,7 +164,12 @@ class DocumentRevisionTest {
                         }
                     Map<String, Object> delta;
                     String finish;
-                    if (prepared) {
+                    if (read
+                            && (user.contains("fixture skip read")
+                                    || user.contains("fixture bad offset"))) {
+                        delta = Map.of("role", "assistant", "content", "无法完成文档修订");
+                        finish = "stop";
+                    } else if (prepared) {
                         delta = Map.of("role", "assistant", "content", "文档已准备");
                         finish = "stop";
                     } else {
