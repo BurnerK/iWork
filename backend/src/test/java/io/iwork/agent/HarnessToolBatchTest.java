@@ -250,6 +250,90 @@ class HarnessToolBatchTest {
         assertThat(rounds.get()).isEqualTo(toolRounds + 1);
     }
 
+    @Test
+    void steeringAfterToolBatchAndFollowUpsAtEndAreConsumedOnceInOrder() {
+        when(parsing.read(input, "file", 0))
+                .thenAnswer(
+                        call -> {
+                            assertThat(
+                                            input.pending()
+                                                    .offer(
+                                                            TaskRunner.InputKind.FOLLOW_UP,
+                                                            "follow-1"))
+                                    .isTrue();
+                            assertThat(
+                                            input.pending()
+                                                    .offer(
+                                                            TaskRunner.InputKind.STEERING,
+                                                            "steer-1"))
+                                    .isTrue();
+                            assertThat(
+                                            input.pending()
+                                                    .offer(
+                                                            TaskRunner.InputKind.FOLLOW_UP,
+                                                            "follow-2"))
+                                    .isTrue();
+                            assertThat(
+                                            input.pending()
+                                                    .offer(
+                                                            TaskRunner.InputKind.STEERING,
+                                                            "steer-2"))
+                                    .isTrue();
+                            return Map.of("text", "第一页");
+                        });
+        when(parsing.read(input, "file", 1)).thenReturn(Map.of("text", "第二页"));
+        var rounds = new ArrayList<String>();
+        run(
+                (messages, tools) -> {
+                    rounds.add(messages.getLast().getTextContent());
+                    assertThat(
+                                    messages.stream()
+                                            .filter(
+                                                    m ->
+                                                            m.getRole() == MsgRole.USER
+                                                                    && !m.getTextContent()
+                                                                            .isEmpty())
+                                            .map(Msg::getTextContent))
+                            .containsExactlyElementsOf(rounds);
+                    if (rounds.size() == 1) return List.of(read("a", "0"), read("b", "1"));
+                    assertThat(
+                                    messages.stream()
+                                            .flatMap(
+                                                    m ->
+                                                            m
+                                                                    .getContentBlocks(
+                                                                            ToolResultBlock.class)
+                                                                    .stream())
+                                            .map(ToolResultBlock::getId))
+                            .containsExactly("a", "b");
+                    return List.of(TextBlock.builder().text("回复").build());
+                });
+        assertThat(rounds).containsExactly("用户提问", "steer-1", "steer-2", "follow-1", "follow-2");
+        verify(parsing, times(2)).read(eq(input), eq("file"), anyInt());
+        assertThat(input.pending().offer(TaskRunner.InputKind.STEERING, "late")).isFalse();
+    }
+
+    @Test
+    void racingTheFinalBoundaryEitherContinuesOrRejectsTheInput() throws Exception {
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int attempt = 0; attempt < 100; attempt++) {
+                var pending = new TaskRunner.PendingInputs();
+                var gate = new java.util.concurrent.CyclicBarrier(2);
+                var accepted =
+                        executor.submit(
+                                () -> {
+                                    gate.await();
+                                    return pending.offer(TaskRunner.InputKind.FOLLOW_UP, "last");
+                                });
+                gate.await();
+                String consumed = pending.next(false);
+                assertThat(consumed).isEqualTo(accepted.get() ? "last" : null);
+                assertThat(pending.next(false)).isNull();
+                assertThat(pending.offer(TaskRunner.InputKind.STEERING, "late")).isFalse();
+            }
+        }
+    }
+
     ToolUseBlock read(String id, String offset) {
         String arguments = "{\"materialId\":\"file\",\"offset\":" + offset + "}";
         return new ToolUseBlock(id, "read_task_material", Map.of(), arguments, Map.of());

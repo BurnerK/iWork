@@ -61,6 +61,7 @@ public class TaskService implements ApplicationRunner {
         private record Source(String replyId, String blockId, String kind) {}
 
         private final String taskId;
+        private final TaskRunner.PendingInputs pending = new TaskRunner.PendingInputs();
         private final List<ReplyParts.Part> parts = new ArrayList<>();
         private final Map<Source, Integer> positions = new HashMap<>();
         private int total;
@@ -222,6 +223,7 @@ public class TaskService implements ApplicationRunner {
         }
 
         synchronized void finish() {
+            pending.close();
             finished = true;
             updates.tryEmitComplete();
         }
@@ -1111,7 +1113,8 @@ public class TaskService implements ApplicationRunner {
                         instructions,
                         replyBuffer.prefix,
                         recordReply(replyBuffer),
-                        progress -> recordTool(task.id(), replyBuffer, progress));
+                        progress -> recordTool(task.id(), replyBuffer, progress),
+                        replyBuffer.pending);
         launch(input);
     }
 
@@ -1239,7 +1242,8 @@ public class TaskService implements ApplicationRunner {
                         (String) stored.get("agent_instructions")),
                 replyBuffer.prefix,
                 recordReply(replyBuffer),
-                progress -> recordTool(task.id(), replyBuffer, progress));
+                progress -> recordTool(task.id(), replyBuffer, progress),
+                replyBuffer.pending);
     }
 
     private void execute(TaskRunner.Input input) {
@@ -1386,6 +1390,24 @@ public class TaskService implements ApplicationRunner {
                 .toList();
     }
 
+    public void offerInput(Caller caller, String id, TaskRunner.InputKind kind, String text) {
+        if (kind == null || text == null || text.isBlank() || text.length() > 20000)
+            throw new ApiFailure(400, "invalid_task");
+        tx.executeWithoutResult(
+                status -> {
+                    var live = verifyExecutionCaller(caller);
+                    var owned = query("id=? AND owner_id=? FOR UPDATE", id, live.id());
+                    if (owned.isEmpty()) throw new ApiFailure(404, "not_found");
+                    var current = owned.getFirst();
+                    var buffer = liveReplies.get(id);
+                    if (!current.status().equals("RUNNING") || buffer == null)
+                        throw new ApiFailure(409, "task_not_running");
+                    authorizeContinuation(live, current);
+                    if (!buffer.pending.offer(kind, text))
+                        throw new ApiFailure(409, "task_not_running");
+                });
+    }
+
     public Task cancel(Caller caller, String id) {
         return cancel(caller, id, false);
     }
@@ -1504,7 +1526,8 @@ public class TaskService implements ApplicationRunner {
                                                         (String) stored.get("agent_instructions")),
                                                 partial,
                                                 recordReply(buffer),
-                                                progress -> recordTool(id, buffer, progress));
+                                                progress -> recordTool(id, buffer, progress),
+                                                buffer.pending);
                                 return get(live, id);
                             });
         } catch (RuntimeException failure) {

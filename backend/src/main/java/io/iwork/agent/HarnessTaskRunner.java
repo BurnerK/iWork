@@ -1,5 +1,6 @@
 package io.iwork.agent;
 
+import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
@@ -7,6 +8,8 @@ import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
 import io.agentscope.core.hook.*;
 import io.agentscope.core.message.*;
+import io.agentscope.core.middleware.MiddlewareBase;
+import io.agentscope.core.middleware.ReasoningInput;
 import io.agentscope.core.state.InMemoryAgentStateStore;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.iwork.conversation.TaskRunner;
@@ -14,12 +17,15 @@ import io.iwork.model.*;
 import io.iwork.prompts.IWorkPrompts;
 import io.opentelemetry.api.trace.Tracer;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 @Service
@@ -98,6 +104,31 @@ public class HarnessTaskRunner implements TaskRunner {
                                         preparedDocument,
                                         input.instructions()))
                         .model(mainModel)
+                        .middleware(
+                                new MiddlewareBase() {
+                                    @Override
+                                    public Flux<AgentEvent> onReasoning(
+                                            Agent agent,
+                                            RuntimeContext context,
+                                            ReasoningInput request,
+                                            Function<ReasoningInput, Flux<AgentEvent>> next) {
+                                        if (request.messages()
+                                                .getLast()
+                                                .getContentBlocks(ToolResultBlock.class)
+                                                .isEmpty()) return next.apply(request);
+                                        String text = input.pending().next(true);
+                                        if (text == null) return next.apply(request);
+                                        var steering = userMessage(text);
+                                        context.getAgentState().contextMutable().add(steering);
+                                        var messages = new ArrayList<>(request.messages());
+                                        messages.add(steering);
+                                        return next.apply(
+                                                new ReasoningInput(
+                                                        messages,
+                                                        request.tools(),
+                                                        request.options()));
+                                    }
+                                })
                         .middleware(new TurnCompaction(conversations, input, prepared))
                         .middleware(new TruncatedToolBatch(mainModel))
                         .toolkit(toolkit)
@@ -153,15 +184,11 @@ public class HarnessTaskRunner implements TaskRunner {
                             .sessionId(input.conversationId())
                             .put(TurnCompaction.USAGE_START, new AtomicInteger(-1))
                             .build();
-            var message =
-                    Msg.builder()
-                            .name("user")
-                            .role(MsgRole.USER)
-                            .textContent(input.prompt())
-                            .build();
+            var message = userMessage(input.prompt());
             // Harness 的文本增量也包含带生成原因的中间输出，回复流只接收未带该标记的正文。
             Msg reply;
             List<Msg> messages = List.of(message);
+            boolean toolRound;
             do {
                 reply =
                         agent.streamEvents(messages, context)
@@ -196,10 +223,11 @@ public class HarnessTaskRunner implements TaskRunner {
                                 .map(AgentResultEvent::getResult)
                                 .singleOrEmpty()
                                 .block();
-                messages = List.of();
-            } while (reply != null
-                    && reply.getGenerateReason() == GenerateReason.REASONING_STOP_REQUESTED);
-            if (reply == null) throw new IllegalStateException("Missing model result");
+                if (reply == null) throw new IllegalStateException("Missing model result");
+                toolRound = reply.getGenerateReason() == GenerateReason.REASONING_STOP_REQUESTED;
+                String next = toolRound ? null : input.pending().next(false);
+                messages = next == null ? List.of() : List.of(userMessage(next));
+            } while (toolRound || !messages.isEmpty());
             // The task completion transaction controls when this snapshot becomes usable.
             conversations.save(input, prepared);
             String note = fetchTools.readPage ? "" : searchTools.sourceNote();
@@ -207,5 +235,9 @@ public class HarnessTaskRunner implements TaskRunner {
                 input.replyDelta().accept(reply.getId(), "search-sources", "text", note);
             return reply.getTextContent() + note;
         }
+    }
+
+    private static Msg userMessage(String text) {
+        return Msg.builder().name("user").role(MsgRole.USER).textContent(text).build();
     }
 }
