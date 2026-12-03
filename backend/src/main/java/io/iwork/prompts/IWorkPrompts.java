@@ -22,7 +22,7 @@ public final class IWorkPrompts {
             boolean preparedDocument,
             String instructions) {
         return ASSISTANT.formatted(attachments, mode)
-                + (preparedDocument ? PREPARED : DOCUMENT)
+                + (mode.equals("DOCUMENT") ? (preparedDocument ? PREPARED : DOCUMENT) : "")
                 + WEB
                 + "\n"
                 + CONTEXT.formatted(instructions);
