@@ -182,9 +182,16 @@ class ConversationContextTest {
                         if (summaryMode.equals("hold")) return reactor.core.publisher.Flux.never();
                     }
                     if (last.equals("运行混合工具批次"))
-                        return reactor.core.publisher.Flux.just(readChunk("truncated-call",secondFile)
-                                .replace("\"finish_reason\":\"tool_calls\"", "\"finish_reason\":\"length\""), "[DONE]");
-                    if (messages.get(messages.size()-1).path("tool_call_id").asString("").equals("truncated-call")) {
+                        return reactor.core.publisher.Flux.just(
+                                readChunk("truncated-call", secondFile)
+                                        .replace(
+                                                "\"finish_reason\":\"tool_calls\"",
+                                                "\"finish_reason\":\"length\""),
+                                "[DONE]");
+                    if (messages.get(messages.size() - 1)
+                            .path("tool_call_id")
+                            .asString("")
+                            .equals("truncated-call")) {
                         var mapper = new ObjectMapper();
                         var chunk = mapper.readTree(readChunk("approved-sibling", secondFile));
                         var calls =
