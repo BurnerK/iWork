@@ -9,6 +9,7 @@ import io.agentscope.core.middleware.ReasoningInput;
 import io.agentscope.harness.agent.memory.compaction.TokenCounterUtil;
 import io.iwork.conversation.TaskRunner;
 import io.iwork.model.GovernedModel;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -27,7 +28,8 @@ record TurnCompaction(
             RuntimeContext context,
             ReasoningInput request,
             Function<ReasoningInput, Flux<AgentEvent>> next) {
-        Integer usageStart = context.get(USAGE_START);
+        AtomicInteger boundary = context.get(USAGE_START);
+        int usageStart = boundary.get();
         return Mono.fromCallable(
                         () ->
                                 conversations.compactRequest(
@@ -39,7 +41,7 @@ record TurnCompaction(
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMapMany(
                         actual -> {
-                            if (usageStart == null
+                            if (usageStart < 0
                                     && actual != request
                                     && actual.messages().getLast()
                                             == request.messages().getLast()) {
@@ -51,15 +53,14 @@ record TurnCompaction(
                                                         .subList(1, actual.messages().size() - 1));
                                 previous.setSummary(context.getAgentState().getSummary());
                             }
-                            if (usageStart == null)
-                                context.put(USAGE_START, actual.messages().size());
+                            if (usageStart < 0) boundary.set(actual.messages().size());
                             return next.apply(actual);
                         });
     }
 
-    private long estimate(ReasoningInput request, Integer usageStart) {
+    private long estimate(ReasoningInput request, int usageStart) {
         var messages = request.messages();
-        for (int i = messages.size() - 1; usageStart != null && i >= usageStart; i--) {
+        for (int i = messages.size() - 1; usageStart >= 0 && i >= usageStart; i--) {
             var message = messages.get(i);
             var usage = message.getChatUsage();
             if (message.getRole() == MsgRole.ASSISTANT
