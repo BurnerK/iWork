@@ -63,7 +63,7 @@ class TaskToolkitTest {
     }
 
     private List<ToolResultBlock> run(Reads reads, List<ToolUseBlock> calls) {
-        var toolkit = new TaskToolkit();
+        var toolkit = new TaskToolkit(event -> {});
         toolkit.registerTool(reads);
         return toolkit.copy().callTools(calls, null, null, null).block();
     }

@@ -15,6 +15,7 @@ import io.iwork.prompts.IWorkPrompts;
 import io.opentelemetry.api.trace.Tracer;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -61,7 +62,7 @@ public class HarnessTaskRunner implements TaskRunner {
 
     private String run(Input input) {
         var attachments = parsing.attachments(input);
-        var toolkit = new TaskToolkit();
+        var toolkit = new TaskToolkit(input.toolProgress());
         if (!attachments.isEmpty()) toolkit.registerTool(parsing.new Tools(input, attachments));
         var documentTools = documents.new Tools(input);
         boolean preparedDocument =
@@ -71,10 +72,10 @@ public class HarnessTaskRunner implements TaskRunner {
         if (!preparedDocument && documents.baseVersion(input) != null)
             toolkit.registerTool(documentTools.new SourceTools());
         var webSearch = searchSettings.forTask();
-        var searchTools = webSearch.new Tools(input);
+        var searchTools = webSearch.new Tools();
         if (webSearch.enabled()) toolkit.registerTool(searchTools);
         var webFetch = searchSettings.fetchForTask();
-        var fetchTools = webFetch.new Tools(input);
+        var fetchTools = webFetch.new Tools();
         if (webFetch.enabled()) toolkit.registerTool(fetchTools);
         var allowedTools = java.util.Set.copyOf(toolkit.getToolNames());
         var prepared = conversations.load(input);
@@ -97,6 +98,7 @@ public class HarnessTaskRunner implements TaskRunner {
                                         preparedDocument,
                                         input.instructions()))
                         .model(mainModel)
+                        .middleware(new TurnCompaction(conversations, input, prepared))
                         .middleware(new TruncatedToolBatch(mainModel))
                         .toolkit(toolkit)
                         .hook(
@@ -149,6 +151,7 @@ public class HarnessTaskRunner implements TaskRunner {
                     RuntimeContext.builder()
                             .userId(input.caller().id())
                             .sessionId(input.conversationId())
+                            .put(TurnCompaction.USAGE_START, new AtomicInteger(-1))
                             .build();
             var message =
                     Msg.builder()

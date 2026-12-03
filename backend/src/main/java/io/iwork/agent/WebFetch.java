@@ -90,20 +90,15 @@ public class WebFetch {
     }
 
     public class Tools {
-        private final TaskRunner.Input input;
 
         boolean readPage;
         private final Map<String, WebReadFailure> failed = new java.util.HashMap<>();
 
-        Tools(TaskRunner.Input input) {
-            this.input = input;
-        }
-
         @Tool(name = "web_fetch", description = ToolDescriptions.WebFetch.DESCRIPTION)
         public Map<String, Object> fetch(
+                TaskRunner.ToolCall call,
                 @ToolParam(name = "url", description = ToolDescriptions.WebFetch.URL) String url) {
-            return input.observeTool(
-                    "web_fetch",
+            return call.observe(
                     null,
                     () -> {
                         if (failed.containsKey(url)) throw failed.get(url);

@@ -53,7 +53,6 @@ public class WebSearch {
     }
 
     public class Tools {
-        private final TaskRunner.Input input;
 
         private final Set<String> snippetSources = new LinkedHashSet<>();
 
@@ -66,15 +65,12 @@ public class WebSearch {
                                     snippetSources.stream().map(url -> "- <" + url + ">").toList());
         }
 
-        Tools(TaskRunner.Input input) {
-            this.input = input;
-        }
-
         @Tool(name = "web_search", description = ToolDescriptions.WebSearch.DESCRIPTION)
         public List<Map<String, String>> search(
+                TaskRunner.ToolCall call,
                 @ToolParam(name = "query", description = ToolDescriptions.WebSearch.QUERY)
                         String query) {
-            var results = input.observeTool("web_search", null, () -> execute(query));
+            var results = call.observe(null, () -> execute(query));
             for (var row : results)
                 if (!row.get("snippet").isBlank()) snippetSources.add(row.get("url"));
             return results;

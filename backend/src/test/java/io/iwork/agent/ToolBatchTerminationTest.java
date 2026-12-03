@@ -36,7 +36,7 @@ class ToolBatchTerminationTest {
     @CsvSource({"direct,1", "continue_run,2", "failed,2"})
     void onlyUnanimousSuccessfulResultsFinishTheRun(String second, int expectedTurns) {
         var turns = new AtomicInteger();
-        var toolkit = new TaskToolkit();
+        var toolkit = new TaskToolkit(event -> {});
         toolkit.registerTool(new Tools());
         var model =
                 new Model() {

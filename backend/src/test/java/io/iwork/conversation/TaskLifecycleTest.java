@@ -116,6 +116,9 @@ class TaskLifecycleTest {
     static final java.util.concurrent.BlockingQueue<String> queuedExecutions =
             new java.util.concurrent.LinkedBlockingQueue<>();
 
+    static final Semaphore lateToolStarted = new Semaphore(0);
+    static final Semaphore releaseLateTool = new Semaphore(0);
+    static final Semaphore lateToolFinished = new Semaphore(0);
     static final Semaphore checkpointReady = new Semaphore(0);
     static final java.util.concurrent.CountDownLatch lateWriter =
             new java.util.concurrent.CountDownLatch(1);
@@ -158,22 +161,43 @@ class TaskLifecycleTest {
                     input.replyDelta().accept("first", "text", "text", "第一段。");
                     if (!releaseQueueGate.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS))
                         throw new IllegalStateException("Reply gate timed out");
-                    if (!detachedDocument)
-                        input.observeTool(
-                                "read_task_material",
-                                "合同.txt",
-                                () -> Map.of("text", "仅模型可读的原文", "hasMore", false));
+                    if (!detachedDocument) {
+                        var call =
+                                new TaskRunner.ToolCall(
+                                        "read", "read_task_material", input.toolProgress());
+                        call.observe("合同.txt", () -> Map.of("text", "仅模型可读的原文", "hasMore", false));
+                        call.finish(true);
+                    }
                     input.replyDelta()
                             .accept(detachedDocument ? "first" : "second", "text", "text", "第二段。");
                     if (detachedDocument) {
                         if (!finishAgUiDocument.tryAcquire(15, TimeUnit.SECONDS))
                             throw new IllegalStateException("Document gate timed out");
-                        documents.new Tools(input).prepare("周报", "# 周报\n本周进展。");
+                        var call =
+                                new TaskRunner.ToolCall(
+                                        "prepare", "prepare_document", input.toolProgress());
+                        documents.new Tools(input).prepare(call, "周报", "# 周报\n本周进展。");
+                        call.finish(true);
                     }
                     return detachedDocument ? "第一段。第二段。" : "第二段。";
                 }
                 if (input.message().equals("fail"))
                     throw new IllegalStateException("private-provider-detail");
+                if (input.message().equals("late tool")) {
+                    var call =
+                            new TaskRunner.ToolCall(
+                                    "late-read", "read_task_material", input.toolProgress());
+                    call.observe(
+                            "迟到资料",
+                            () -> {
+                                lateToolStarted.release();
+                                releaseLateTool.acquireUninterruptibly();
+                                Thread.interrupted();
+                                return Map.of("hasMore", false);
+                            });
+                    call.finish(true);
+                    lateToolFinished.release();
+                }
                 if (input.message().equals("late")) {
                     long until = System.nanoTime() + java.time.Duration.ofMillis(500).toNanos();
                     while (System.nanoTime() < until) {
@@ -389,12 +413,29 @@ class TaskLifecycleTest {
                                         "modelId",
                                         modelId,
                                         "message",
-                                        "late")));
+                                        "late tool")));
         var lateId = json.readTree(late.body()).get("id").asString();
-        admin.request("POST", "/api/tasks/" + lateId + "/cancel", "{}", true);
+        try {
+            assertThat(lateToolStarted.tryAcquire(5, TimeUnit.SECONDS)).isTrue();
+            admin.request("POST", "/api/tasks/" + lateId + "/cancel", "{}", true);
+        } finally {
+            releaseLateTool.release();
+        }
+        assertThat(lateToolFinished.tryAcquire(5, TimeUnit.SECONDS)).isTrue();
         awaitTask(admin, lateId, "executionState", "STOPPED");
-        assertThat(admin.request("GET", "/api/tasks/" + lateId, null, false).body())
-                .contains("CANCELLED");
+        var cancelled =
+                json.readTree(admin.request("GET", "/api/tasks/" + lateId, null, false).body());
+        assertThat(cancelled.path("status").asString()).isEqualTo("CANCELLED");
+        assertThat(
+                        cancelled
+                                .path("toolProgress")
+                                .valueStream()
+                                .map(tool -> tool.path("status").asString())
+                                .toList())
+                .containsExactly("RUNNING");
+        var stoppedTool = cancelled.path("partsSnapshot").path("parts").get(0);
+        assertThat(stoppedTool.path("status").asString()).isEqualTo("interrupted");
+        assertThat(stoppedTool.path("tool").path("callId").asString()).isEqualTo("late-read");
         assertThat(
                         admin.request(
                                         "GET",

@@ -20,6 +20,7 @@ const material = named.extend({ byteSize: number })
 const publishedVersion = z.object({ versionId: text, title: text, versionNumber: number })
 export const toolProgress = z.object({
   id: text,
+  callId: nullableText.optional(),
   name: z.enum([
     'web_fetch',
     'web_search',

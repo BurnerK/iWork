@@ -195,7 +195,9 @@ class DocumentRevisionTest {
                                                         "index",
                                                         0,
                                                         "id",
-                                                        UUID.randomUUID().toString(),
+                                                        user.equals("截断后重试")
+                                                                ? "draft-retry"
+                                                                : UUID.randomUUID().toString(),
                                                         "type",
                                                         "function",
                                                         "function",
@@ -748,6 +750,37 @@ class DocumentRevisionTest {
                                 .filter(part -> "tool".equals(part.path("kind").asString()))
                                 .count())
                 .isEqualTo(1);
+        assertThat(
+                        retryParts
+                                .valueStream()
+                                .filter(part -> part.hasNonNull("tool"))
+                                .map(part -> part.path("tool").path("callId").asString())
+                                .toList())
+                .containsExactly("draft-retry");
+        for (int subscriber = 0; subscriber < 2; subscriber++) {
+            var stream =
+                    ordinary.request("GET", "/api/tasks/" + retryTask + "/ag-ui", null, false)
+                            .body();
+            var events =
+                    stream.lines()
+                            .filter(line -> line.startsWith("data:"))
+                            .map(line -> json.readTree(line.substring(5)))
+                            .toList();
+            assertThat(
+                            events.stream()
+                                    .filter(
+                                            e ->
+                                                    "iwork.parts_snapshot"
+                                                            .equals(e.path("name").asString()))
+                                    .map(e -> e.path("value").path("parts"))
+                                    .toList())
+                    .containsExactly(retryParts);
+            assertThat(
+                            events.stream()
+                                    .filter(e -> "RUN_FINISHED".equals(e.path("type").asString()))
+                                    .count())
+                    .isOne();
+        }
         var retriedDocuments =
                 json.readTree(
                                 ordinary.request(

@@ -2,6 +2,7 @@ package io.iwork.agent;
 
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.*;
+import io.agentscope.core.middleware.ReasoningInput;
 import io.agentscope.core.model.*;
 import io.agentscope.core.state.AgentState;
 import io.agentscope.harness.agent.memory.compaction.*;
@@ -14,6 +15,7 @@ import io.iwork.prompts.IWorkPrompts;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
@@ -118,7 +120,7 @@ public class ConversationContext {
         if ((restored ? tailBytes[0] : rebuiltBytes[0]) > 2 * 1024 * 1024)
             throw new ApiFailure(413, "context_history_limit");
         state.contextMutable().addAll(restored ? tail : rebuilt);
-        compact(input, state);
+        summaryState(input, "NOT_NEEDED");
         return new Prepared(state, through[0], hex(digest.digest()));
     }
 
@@ -151,22 +153,73 @@ public class ConversationContext {
                 .concatWith(Flux.defer(() -> summarize(model, history.substring(middle), limit)));
     }
 
-    private void compact(TaskRunner.Input input, AgentState state) {
+    private int window(TaskRunner.Input input) {
         var window =
                 db.queryForObject(
                         "SELECT context_window FROM models WHERE id=?",
                         Integer.class,
                         input.modelId());
         if (window == null) throw new ApiFailure(409, "context_window_not_configured");
-        int original =
-                state.toJson().getBytes(StandardCharsets.UTF_8).length
-                        + input.prompt().getBytes(StandardCharsets.UTF_8).length
-                        + input.instructions().getBytes(StandardCharsets.UTF_8).length;
-        int budget = window - 4096;
-        if (original < budget / 2) {
-            summaryState(input, "NOT_NEEDED");
-            return;
+        return window;
+    }
+
+    ReasoningInput compactRequest(
+            TaskRunner.Input input,
+            RuntimeContext runtime,
+            ReasoningInput request,
+            long estimatedTokens,
+            boolean force) {
+        int window = window(input);
+        int byteLimit = ModelCallLedger.inputByteLimit(window);
+        var messages = request.messages();
+        int bytes = GovernedModel.inputBytes(messages, request.tools());
+        boolean oversized = bytes > byteLimit;
+        int reserve = Math.min(ModelCallLedger.MAX_OUTPUT, byteLimit / 4);
+        if (!force && bytes < byteLimit - reserve && estimatedTokens < window - 4096L)
+            return request;
+        int first = messages.getFirst().getRole() == MsgRole.SYSTEM ? 1 : 0;
+        var history = messages.subList(first, messages.size());
+        int available =
+                byteLimit
+                        - reserve
+                        - GovernedModel.inputBytes(messages.subList(0, first), request.tools());
+        int keepTokens = Math.min(20000, window - 4096);
+        int cutoff = history.size();
+        while (cutoff > 1) {
+            int start = cutoff - 1;
+            while (start > 0 && history.get(start).getRole() == MsgRole.TOOL) start--;
+            if (start == 0) break;
+            var group = history.subList(start, cutoff);
+            available -= GovernedModel.inputBytes(group, null);
+            keepTokens -= TokenCounterUtil.calculateToken(group);
+            if (available < 0 || keepTokens < 0) break;
+            cutoff = start;
         }
+        var candidate = summarizePrefix(input, history, window, history.size() - cutoff);
+        if (candidate != null) {
+            var next = new ArrayList<>(messages.subList(0, first));
+            next.addAll(candidate.getContext());
+            if (GovernedModel.inputBytes(next, request.tools()) <= byteLimit) {
+                apply(runtime.getAgentState(), candidate);
+                AtomicInteger boundary = runtime.get(TurnCompaction.USAGE_START);
+                if (boundary != null) boundary.set(next.size());
+                summaryState(input, "COMPACTED");
+                return new ReasoningInput(next, request.tools(), request.options());
+            }
+        }
+        summaryState(input, force || oversized ? "FAILED" : "FALLBACK");
+        if (force || oversized) throw new ApiFailure(413, "context_compaction_failed");
+        return request;
+    }
+
+    private void apply(AgentState state, AgentState candidate) {
+        state.contextMutable().clear();
+        state.contextMutable().addAll(candidate.getContext());
+        state.setSummary(candidate.getSummary());
+    }
+
+    private AgentState summarizePrefix(
+            TaskRunner.Input input, List<Msg> history, int window, int keep) {
         summaryState(input, "RUNNING");
         var completed = new java.util.concurrent.atomic.AtomicBoolean();
         var summary = new StringBuilder();
@@ -206,8 +259,7 @@ public class ConversationContext {
                         .triggerMessages(1)
                         .triggerTokens(1)
                         .keepTokens(0)
-                        // An oversized last turn must be eligible for summarization too.
-                        .keepMessages(original > budget ? 0 : 2)
+                        .keepMessages(keep)
                         .flushBeforeCompact(false)
                         .offloadBeforeCompact(false)
                         .truncateArgs(null)
@@ -224,7 +276,7 @@ public class ConversationContext {
                     new ConversationCompactor(guarded, null)
                             .compactIfNeeded(
                                     context,
-                                    state.getContext(),
+                                    history,
                                     config,
                                     input.taskId(),
                                     input.conversationId())
@@ -233,36 +285,19 @@ public class ConversationContext {
             summaryState(input, Thread.currentThread().isInterrupted() ? "CANCELLED" : "FAILED");
             throw failureDuringSummary;
         }
-        boolean accepted = false;
-        // 2.0.4 converts summary errors and empty output to text; never persist those fallbacks.
         if (completed.get()
                 && failure.get() == null
                 && !summary.toString().isBlank()
                 && compacted != null
                 && compacted.isPresent()) {
-            var candidate =
-                    AgentState.builder()
-                            .userId(input.caller().id())
-                            .sessionId(input.conversationId())
-                            .context(compacted.get())
-                            .summary(summary.toString())
-                            .build();
-            if (candidate.toJson().getBytes(StandardCharsets.UTF_8).length
-                            + input.prompt().getBytes(StandardCharsets.UTF_8).length
-                            + input.instructions().getBytes(StandardCharsets.UTF_8).length
-                    <= budget) {
-                state.contextMutable().clear();
-                state.contextMutable().addAll(compacted.get());
-                state.setSummary(summary.toString());
-                accepted = true;
-            }
+            return AgentState.builder()
+                    .userId(input.caller().id())
+                    .sessionId(input.conversationId())
+                    .context(compacted.get())
+                    .summary(summary.toString())
+                    .build();
         }
-        summaryState(input, accepted ? "COMPACTED" : original <= budget ? "FALLBACK" : "FAILED");
-        if (!accepted && original > budget) throw new ApiFailure(413, "context_compaction_failed");
-        if (state.toJson().getBytes(StandardCharsets.UTF_8).length
-                        + input.prompt().getBytes(StandardCharsets.UTF_8).length
-                        + input.instructions().getBytes(StandardCharsets.UTF_8).length
-                > budget) throw new ApiFailure(413, "context_limit");
+        return null;
     }
 
     private void summaryState(TaskRunner.Input input, String state) {
