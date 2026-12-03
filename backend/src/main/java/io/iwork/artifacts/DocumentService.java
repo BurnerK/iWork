@@ -324,7 +324,7 @@ public class DocumentService {
     public final class Tools {
         private final TaskRunner.Input input;
 
-        private boolean sourceRead;
+        private volatile boolean sourceRead;
 
         public Tools(TaskRunner.Input input) {
             this.input = input;
