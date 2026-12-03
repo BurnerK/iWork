@@ -13,11 +13,13 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
+import java.util.function.Supplier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -65,6 +67,11 @@ public class GovernedModel {
     public abstract static class TaskModel implements Model {
         private volatile boolean displayReasoning;
         private volatile String finishReason;
+        volatile Supplier<List<Msg>> compact;
+
+        public void recoverOverflowWith(Supplier<List<Msg>> compact) {
+            this.compact = compact;
+        }
 
         public boolean outputTruncated() {
             return "length".equals(finishReason);
@@ -91,10 +98,19 @@ public class GovernedModel {
 
             public Flux<ChatResponse> stream(
                     List<Msg> messages, List<ToolSchema> tools, GenerateOptions ignored) {
-                return attempt(messages, tools).transformDeferred(ModelRequestRetry::apply);
+                var compaction = compact;
+                Mono<Flux<ChatResponse>> recovery =
+                        compaction == null
+                                ? null
+                                : Mono.fromCallable(compaction::get)
+                                        .subscribeOn(Schedulers.boundedElastic())
+                                        .map(reduced -> attempt(reduced, tools, "OVERFLOW"));
+                return Flux.defer(
+                        () -> ModelRequestRetry.apply(attempt(messages, tools, purpose), recovery));
             }
 
-            private Flux<ChatResponse> attempt(List<Msg> messages, List<ToolSchema> tools) {
+            private Flux<ChatResponse> attempt(
+                    List<Msg> messages, List<ToolSchema> tools, String callPurpose) {
                 return Flux.defer(
                         () -> {
                             if (tools != null
@@ -123,7 +139,7 @@ public class GovernedModel {
                                         new ApiFailure(403, "model_tools_not_authorized"));
                             setFinishReason(null);
                             int bytes = inputBytes(messages, tools);
-                            var call = ledger.begin(input, purpose, bytes);
+                            var call = ledger.begin(input, callPurpose, bytes);
                             try {
                                 var key =
                                         credentials.decrypt(
@@ -156,6 +172,11 @@ public class GovernedModel {
                                                                             mode);
                                                             selectReasoning(display);
                                                             return transport.stream(request)
+                                                                    .onErrorMap(
+                                                                            HttpTransportException
+                                                                                    .class,
+                                                                            GovernedModel.this
+                                                                                    ::classifyHttpFailure)
                                                                     .map(
                                                                             raw ->
                                                                                     observe(
@@ -246,6 +267,43 @@ public class GovernedModel {
         };
     }
 
+    static final class ProviderContextOverflow extends ApiFailure {
+        ProviderContextOverflow() {
+            super(413, "model_context_limit");
+        }
+    }
+
+    private Throwable classifyHttpFailure(HttpTransportException failure) {
+        var status = failure.getStatusCode();
+        if (Objects.equals(status, 413)) return new ProviderContextOverflow();
+        if ((!Objects.equals(status, 400) && !Objects.equals(status, 422))
+                || failure.getResponseBody() == null) return failure;
+        try {
+            var body = json.readTree(failure.getResponseBody());
+            if (body != null && contextOverflow(body.path("error")))
+                return new ProviderContextOverflow();
+        } catch (tools.jackson.core.JacksonException invalidBody) {
+            return failure;
+        }
+        return failure;
+    }
+
+    private static final Set<String> OVERFLOW_CODES =
+            Set.of(
+                    "context_length_exceeded",
+                    "model_context_window_exceeded",
+                    "context_window_exceeded",
+                    "prompt_too_long");
+
+    private static boolean contextOverflow(JsonNode error) {
+        if (OVERFLOW_CODES.contains(error.path("code").asString(""))
+                || OVERFLOW_CODES.contains(error.path("type").asString(""))) return true;
+        String message = error.path("message").asString("").toLowerCase(Locale.ROOT);
+        return message.contains("maximum context length")
+                || message.contains("input exceeds the context window")
+                || message.contains("prompt is too long");
+    }
+
     private static boolean officialDeepSeek(URI base, String model) {
         return "https".equals(base.getScheme())
                 && "api.deepseek.com".equalsIgnoreCase(base.getHost())
@@ -286,9 +344,15 @@ public class GovernedModel {
         }
         if (raw.length() > 1048576) throw new ApiFailure(502, "model_output_limit");
         var chunk = json.readTree(raw);
+        if (chunk.hasNonNull("error")) {
+            if (contextOverflow(chunk.path("error"))) throw new ProviderContextOverflow();
+            throw new ApiFailure(502, "model_failed");
+        }
         long output = 0;
         boolean sanitized = false;
         for (var choice : chunk.path("choices")) {
+            if (OVERFLOW_CODES.contains(choice.path("finish_reason").asString("")))
+                throw new ProviderContextOverflow();
             if (choice.hasNonNull("finish_reason")) finished.set(true);
             var delta = choice.path("delta");
             output += delta.path("content").asString("").getBytes(StandardCharsets.UTF_8).length;

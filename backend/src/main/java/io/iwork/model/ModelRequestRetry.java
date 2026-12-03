@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.publisher.SynchronousSink;
 import reactor.util.retry.Retry;
 
@@ -18,13 +19,27 @@ final class ModelRequestRetry {
     private int prefix;
     private int cursor;
 
-    static Flux<ChatResponse> apply(Flux<ChatResponse> attempt) {
+    static Flux<ChatResponse> apply(Flux<ChatResponse> attempt, Mono<Flux<ChatResponse>> recovery) {
         var retry = new ModelRequestRetry();
-        return Flux.defer(() -> retry.consume(attempt))
+        var normal = retry.withTransientRetries(attempt);
+        if (recovery == null) return normal;
+        return normal.onErrorResume(
+                error -> {
+                    for (Throwable cause = error;
+                            retry.replayable && cause != null;
+                            cause = cause.getCause())
+                        if (cause instanceof GovernedModel.ProviderContextOverflow)
+                            return recovery.flatMapMany(retry::withTransientRetries);
+                    return Flux.error(error);
+                });
+    }
+
+    private Flux<ChatResponse> withTransientRetries(Flux<ChatResponse> attempt) {
+        return Flux.defer(() -> consume(attempt))
                 .retryWhen(
                         Retry.backoff(3, Duration.ofSeconds(2))
                                 .jitter(0)
-                                .filter(error -> retry.replayable && transientFailure(error))
+                                .filter(error -> replayable && transientFailure(error))
                                 .onRetryExhaustedThrow((policy, signal) -> signal.failure()));
     }
 

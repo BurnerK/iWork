@@ -132,26 +132,36 @@ class DocumentRevisionTest {
                             user = message.path("content").asString();
                     if (!names.contains("prepare_document")) {
                         String reply =
-                                user.contains("Context Extraction Assistant")
-                                        ? "蓝鲸项目，周五交付；已保存项目计划，按选定来源版本继续。"
-                                        : "已记录";
-                        return reactor.core.publisher.Flux.just(
-                                json.writeValueAsString(
-                                        Map.of(
-                                                "choices",
-                                                List.of(
-                                                        Map.of(
-                                                                "index",
-                                                                0,
-                                                                "delta",
+                                user.contains("overflow fixture")
+                                        ? (user.contains("persistent overflow fixture")
+                                                ? "persistent overflow fixture 摘要"
+                                                : "overflow fixture 摘要")
+                                        : user.contains("Context Extraction Assistant")
+                                                ? "蓝鲸项目，周五交付；已保存项目计划，按选定来源版本继续。"
+                                                : "已记录";
+                        var response =
+                                reactor.core.publisher.Flux.just(
+                                        json.writeValueAsString(
+                                                Map.of(
+                                                        "choices",
+                                                        List.of(
                                                                 Map.of(
-                                                                        "role",
-                                                                        "assistant",
-                                                                        "content",
-                                                                        reply),
-                                                                "finish_reason",
-                                                                "stop")))),
-                                "[DONE]");
+                                                                        "index",
+                                                                        0,
+                                                                        "delta",
+                                                                        Map.of(
+                                                                                "role",
+                                                                                "assistant",
+                                                                                "content",
+                                                                                reply),
+                                                                        "finish_reason",
+                                                                        "stop")))),
+                                        "[DONE]");
+                        if (user.contains("hold overflow fixture")) {
+                            preparedGate.countDown();
+                            return finishGate.asMono().thenMany(response);
+                        }
+                        return response;
                     }
                     boolean source = names.contains("read_document_version"),
                             read = false,
@@ -212,6 +222,22 @@ class DocumentRevisionTest {
                                                                 "arguments",
                                                                 json.writeValueAsString(args)))));
                         finish = "tool_calls";
+                    }
+                    if (user.contains("overflow fixture") && prepared) {
+                        boolean compacted = user.contains("摘要");
+                        String overflow = "{\"error\":{\"code\":\"context_length_exceeded\"}}";
+                        if (user.contains("persistent overflow fixture"))
+                            return reactor.core.publisher.Flux.error(
+                                    new io.agentscope.core.model.transport.HttpTransportException(
+                                            "fixture response", 400, overflow));
+                        if (!compacted && user.contains("SSE finish"))
+                            return reactor.core.publisher.Flux.just(
+                                    "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"model_context_window_exceeded\"}]}",
+                                    "[DONE]");
+                        if (!compacted)
+                            return reactor.core.publisher.Flux.just(
+                                    "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"文档\"}}]}",
+                                    overflow);
                     }
                     if (user.equals("截断后重试") && !prepared) {
                         var receipts =
@@ -797,6 +823,79 @@ class DocumentRevisionTest {
                         .path("items");
         assertThat(retriedDocuments.size()).isEqualTo(1);
         assertThat(retriedDocuments.get(0).path("title").asString()).isEqualTo("项目计划");
+        verifyOverflowRecovery(ordinary, workerId, model);
+    }
+
+    private void verifyOverflowRecovery(Browser ordinary, String workerId, String model)
+            throws Exception {
+        for (String fault : List.of("SSE error", "SSE finish", "persistent")) {
+            boolean persistent = fault.equals("persistent");
+            String cid = conversation(ordinary);
+            String task = start(ordinary, cid, model, null, fault + " overflow fixture");
+            await(ordinary, task, persistent ? "FAILED" : "COMPLETED");
+            assertThat(
+                            db.queryForList(
+                                    "SELECT purpose FROM model_calls WHERE task_id=?",
+                                    String.class,
+                                    task))
+                    .containsExactlyInAnyOrder("MAIN", "MAIN", "SUMMARY", "OVERFLOW");
+            var snapshot =
+                    json.readTree(ordinary.request("GET", "/api/tasks/" + task, null, false).body())
+                            .path("partsSnapshot")
+                            .path("parts");
+            assertThat(snapshot.valueStream().filter(part -> part.hasNonNull("tool")).count())
+                    .isOne();
+            if (!persistent) {
+                assertThat(
+                                snapshot.valueStream()
+                                        .filter(part -> "text".equals(part.path("kind").asString()))
+                                        .map(part -> part.path("text").asString())
+                                        .collect(java.util.stream.Collectors.joining()))
+                        .isEqualTo("文档已准备");
+            }
+            var documents =
+                    json.readTree(
+                                    ordinary.request(
+                                                    "GET",
+                                                    "/api/conversations/" + cid + "/documents",
+                                                    null,
+                                                    false)
+                                            .body())
+                            .path("items");
+            assertThat(documents.size()).isEqualTo(persistent ? 0 : 1);
+        }
+        for (boolean revoke : List.of(false, true)) {
+            preparedGate = new java.util.concurrent.CountDownLatch(1);
+            finishGate = reactor.core.publisher.Sinks.empty();
+            String task =
+                    start(ordinary, conversation(ordinary), model, null, "hold overflow fixture");
+            try {
+                assertThat(preparedGate.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                if (revoke)
+                    db.update(
+                            "DELETE FROM model_access WHERE user_id=? AND model_id=?",
+                            workerId,
+                            model);
+                else
+                    assertThat(
+                                    ordinary.request(
+                                                    "POST",
+                                                    "/api/tasks/" + task + "/cancel",
+                                                    "{}",
+                                                    true)
+                                            .statusCode())
+                            .isBetween(200, 299);
+            } finally {
+                finishGate.tryEmitEmpty();
+            }
+            await(ordinary, task, revoke ? "FAILED" : "CANCELLED");
+            assertThat(
+                            db.queryForList(
+                                    "SELECT purpose FROM model_calls WHERE task_id=?",
+                                    String.class,
+                                    task))
+                    .containsExactlyInAnyOrder("MAIN", "MAIN", "SUMMARY");
+        }
     }
 
     private void recoverAdministrator() throws Exception {

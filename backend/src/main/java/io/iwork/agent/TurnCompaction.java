@@ -18,7 +18,8 @@ import reactor.core.scheduler.Schedulers;
 record TurnCompaction(
         ConversationContext conversations,
         TaskRunner.Input task,
-        ConversationContext.Prepared prepared)
+        ConversationContext.Prepared prepared,
+        GovernedModel.TaskModel model)
         implements MiddlewareBase {
     static final String USAGE_START = "iwork.contextUsageStart";
 
@@ -54,6 +55,11 @@ record TurnCompaction(
                                 previous.setSummary(context.getAgentState().getSummary());
                             }
                             if (usageStart < 0) boundary.set(actual.messages().size());
+                            model.recoverOverflowWith(
+                                    () ->
+                                            conversations
+                                                    .compactRequest(task, context, actual, 0, true)
+                                                    .messages());
                             return next.apply(actual);
                         });
     }
