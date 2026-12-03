@@ -21,6 +21,8 @@ import tools.jackson.databind.ObjectMapper;
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
+            "iwork.compaction.reserve-tokens=7920",
+            "iwork.compaction.keep-recent-tokens=1",
             "iwork.files-directory=target/conversation-context-files",
             "iwork.cookie-secure=false",
             ApiTestResponse.MODEL_MASTER_KEY_PROPERTY,

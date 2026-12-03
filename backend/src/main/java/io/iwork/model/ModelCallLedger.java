@@ -13,10 +13,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @org.springframework.core.annotation.Order(1)
 public class ModelCallLedger implements ApplicationRunner {
-    public static final int MAX_OUTPUT = 2048;
+    public static final int MAX_OUTPUT_TOKENS = 2_048;
+    private static final int PROTOCOL_ALLOWANCE_TOKENS = 512;
+    private static final int MAX_ESTIMATED_INPUT_TOKENS = 131_072;
+    private static final int MAX_OBSERVED_OUTPUT_BYTES = 1024 * 1024;
+    private static final BigDecimal TOKENS_PER_PRICE_UNIT = BigDecimal.valueOf(1_000_000);
+    private static final int COST_SCALE = 6;
 
     public static int inputByteLimit(int window) {
-        return window - 512 - MAX_OUTPUT;
+        return window - PROTOCOL_ALLOWANCE_TOKENS - MAX_OUTPUT_TOKENS;
     }
 
     private volatile boolean stopping;
@@ -49,13 +54,14 @@ public class ModelCallLedger implements ApplicationRunner {
         return inputPrice
                 .multiply(BigDecimal.valueOf(input))
                 .add(outputPrice.multiply(BigDecimal.valueOf(output)))
-                .divide(BigDecimal.valueOf(1000000), 6, RoundingMode.CEILING);
+                .divide(TOKENS_PER_PRICE_UNIT, COST_SCALE, RoundingMode.CEILING);
     }
 
     public Attempt begin(TaskRunner.Input input, String purpose, int inputBytes) {
         if (!Set.of("MAIN", "SUMMARY", "OVERFLOW").contains(purpose)
                 || inputBytes < 1
-                || inputBytes > 130560) throw new ApiFailure(400, "model_input_limit");
+                || inputBytes > MAX_ESTIMATED_INPUT_TOKENS - PROTOCOL_ALLOWANCE_TOKENS)
+            throw new ApiFailure(400, "model_input_limit");
         return tx.execute(
                 status -> {
                     identity.verify(input.caller(), true);
@@ -78,8 +84,8 @@ public class ModelCallLedger implements ApplicationRunner {
                         throw new ApiFailure(413, "model_context_limit");
                     var reservation =
                             cost(
-                                    inputBytes + 512,
-                                    MAX_OUTPUT,
+                                    inputBytes + PROTOCOL_ALLOWANCE_TOKENS,
+                                    MAX_OUTPUT_TOKENS,
                                     (BigDecimal) model.get("input_price"),
                                     (BigDecimal) model.get("output_price"));
                     var budgets =
@@ -102,7 +108,7 @@ public class ModelCallLedger implements ApplicationRunner {
                             input.caller().id(),
                             modelId,
                             purpose,
-                            inputBytes + 512,
+                            inputBytes + PROTOCOL_ALLOWANCE_TOKENS,
                             model.get("input_price"),
                             model.get("output_price"),
                             reservation,
@@ -158,7 +164,7 @@ public class ModelCallLedger implements ApplicationRunner {
 
     public void observe(
             String id, long outputBytes, Long inputTokens, Long outputTokens, String providerId) {
-        if (outputBytes < 0 || outputBytes > 1048576)
+        if (outputBytes < 0 || outputBytes > MAX_OBSERVED_OUTPUT_BYTES)
             throw new ApiFailure(502, "model_output_limit");
         tx.executeWithoutResult(
                 status -> {
@@ -167,7 +173,8 @@ public class ModelCallLedger implements ApplicationRunner {
                             out = maximum(call.get("provider_output"), tokens(outputTokens));
                     long observed =
                             Math.max(((Number) call.get("output_bytes")).longValue(), outputBytes);
-                    if (observed > 1048576) throw new ApiFailure(502, "model_output_limit");
+                    if (observed > MAX_OBSERVED_OUTPUT_BYTES)
+                        throw new ApiFailure(502, "model_output_limit");
                     String responseId =
                             providerId != null && providerId.length() <= 200
                                     ? providerId
@@ -249,10 +256,10 @@ public class ModelCallLedger implements ApplicationRunner {
                                         ? out
                                         : Math.max(
                                                 out == null ? 0 : out,
-                                                observed == 0 ? MAX_OUTPUT : observed),
+                                                observed == 0 ? MAX_OUTPUT_TOKENS : observed),
                                 (BigDecimal) call.get("input_price"),
                                 (BigDecimal) call.get("output_price"))
-                        : BigDecimal.ZERO.setScale(6);
+                        : BigDecimal.ZERO.setScale(COST_SCALE);
         var previous = (BigDecimal) call.get("charged");
         // 供应商用量可能晚于首次结算到达。之后只补记差额，预算预留只释放一次。
         if (wasOpen || charge.compareTo(previous) != 0 || !source.equals(call.get("source"))) {

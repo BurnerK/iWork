@@ -16,18 +16,30 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
 @Service
+@EnableConfigurationProperties(CompactionSettings.class)
 public class ConversationContext {
+    private static final int SNAPSHOT_VERSION = 2;
+    private static final int MAX_CONTEXT_BYTES = 2 * 1024 * 1024;
+    private static final long HISTORY_MESSAGE_OVERHEAD_BYTES = 512;
+    private static final int MAX_SUMMARY_BYTES = 8 * 1024;
+
     private final JdbcTemplate db;
     private final TaskAttempts attempts;
-    private final io.iwork.model.GovernedModel models;
+    private final GovernedModel models;
+    private final CompactionSettings settings;
 
     public ConversationContext(
-            JdbcTemplate db, TaskAttempts attempts, io.iwork.model.GovernedModel models) {
+            JdbcTemplate db,
+            TaskAttempts attempts,
+            GovernedModel models,
+            CompactionSettings settings) {
+        this.settings = settings;
         this.db = db;
         this.attempts = attempts;
         this.models = models;
@@ -67,12 +79,14 @@ public class ConversationContext {
                                                     : MsgRole.ASSISTANT)
                                     .textContent(message.content())
                                     .build();
-                    long bytes = message.content().getBytes(StandardCharsets.UTF_8).length + 512L;
+                    long bytes =
+                            message.content().getBytes(StandardCharsets.UTF_8).length
+                                    + HISTORY_MESSAGE_OVERHEAD_BYTES;
                     rebuiltBytes[0] += bytes;
-                    if (rebuiltBytes[0] <= 2 * 1024 * 1024) rebuilt.add(value);
+                    if (rebuiltBytes[0] <= MAX_CONTEXT_BYTES) rebuilt.add(value);
                     if (message.id() > mark) {
                         tailBytes[0] += bytes;
-                        if (tailBytes[0] <= 2 * 1024 * 1024) tail.add(value);
+                        if (tailBytes[0] <= MAX_CONTEXT_BYTES) tail.add(value);
                     }
                 });
         var state =
@@ -87,13 +101,13 @@ public class ConversationContext {
                 && foundMark[0]
                 && hex(prefix.digest()).equals(snapshot.get("history_hash"))) {
             String encoded = (String) snapshot.get("context_json");
-            if (encoded.length() <= 2 * 1024 * 1024
+            if (encoded.length() <= MAX_CONTEXT_BYTES
                     && hash(encoded).equals(snapshot.get("context_hash"))) {
                 try {
                     var envelope = JSON.readTree(encoded);
                     boolean legacy = !envelope.has("version");
                     if (!legacy
-                            && (envelope.path("version").asInt() != 2
+                            && (envelope.path("version").asInt() != SNAPSHOT_VERSION
                                     || !envelope.path("grants").isArray()))
                         throw new IllegalArgumentException("Invalid context format");
                     var required = new HashSet<String>();
@@ -122,7 +136,7 @@ public class ConversationContext {
                 "UPDATE tasks SET context_state=?,context_at=CURRENT_TIMESTAMP(6) WHERE id=?",
                 snapshot == null ? "BUSINESS_HISTORY" : restored ? "RESTORED" : "SNAPSHOT_REJECTED",
                 input.taskId());
-        if ((restored ? tailBytes[0] : rebuiltBytes[0]) > 2 * 1024 * 1024)
+        if ((restored ? tailBytes[0] : rebuiltBytes[0]) > MAX_CONTEXT_BYTES)
             throw new ApiFailure(413, "context_history_limit");
         state.contextMutable().addAll(restored ? tail : rebuilt);
         summaryState(input, "NOT_NEEDED");
@@ -274,28 +288,29 @@ public class ConversationContext {
         var messages = request.messages();
         int bytes = GovernedModel.inputBytes(messages, request.tools());
         boolean oversized = bytes > byteLimit;
-        int reserve = Math.min(ModelCallLedger.MAX_OUTPUT, byteLimit / 4);
-        if (!force && bytes < byteLimit - reserve && estimatedTokens < window - 4096L)
-            return request;
+        var tokens = settings.forModel(input.modelId());
+        if (!force && !oversized && !tokens.shouldCompact(estimatedTokens, window)) return request;
         int first = messages.getFirst().getRole() == MsgRole.SYSTEM ? 1 : 0;
         var history = messages.subList(first, messages.size());
-        int available =
-                byteLimit
-                        - reserve
-                        - GovernedModel.inputBytes(messages.subList(0, first), request.tools());
-        int keepTokens = Math.min(20000, window - 4096);
-        int cutoff = history.size();
-        while (cutoff > 1) {
-            int start = cutoff - 1;
-            while (start > 0 && history.get(start).getRole() == MsgRole.TOOL) start--;
-            if (start == 0) break;
-            var group = history.subList(start, cutoff);
-            available -= GovernedModel.inputBytes(group, null);
-            keepTokens -= TokenCounterUtil.calculateToken(group);
-            if (available < 0 || keepTokens < 0) break;
-            cutoff = start;
+        int cutoff = recentCut(history, tokens.keepRecentTokens());
+        if (oversized) {
+            int used = GovernedModel.inputBytes(messages.subList(0, first), request.tools());
+            int empty = GovernedModel.inputBytes(List.of(), null);
+            int end = history.size();
+            while (end > cutoff) {
+                int start = end - 1;
+                while (start > cutoff && history.get(start).getRole() == MsgRole.TOOL) start--;
+                used += GovernedModel.inputBytes(history.subList(start, end), null) - empty;
+                if (first > 0 || end < history.size()) used++;
+                if (used > byteLimit) break;
+                end = start;
+            }
+            cutoff = end;
         }
-        var candidate = summarizePrefix(input, history, window, history.size() - cutoff);
+        var candidate =
+                cutoff == 0
+                        ? null
+                        : summarizePrefix(input, history, window, history.size() - cutoff);
         if (candidate != null) {
             var next = new ArrayList<>(messages.subList(0, first));
             next.addAll(candidate.getContext());
@@ -310,6 +325,23 @@ public class ConversationContext {
         summaryState(input, force || oversized ? "FAILED" : "FALLBACK");
         if (force || oversized) throw new ApiFailure(413, "context_compaction_failed");
         return request;
+    }
+
+    static int recentCut(List<Msg> history, int keepTokens) {
+        long recent = 0;
+        for (int i = history.size() - 1; i >= 0; i--) {
+            long chars = TurnCompaction.contentChars(history.get(i).getContent());
+            if (chars == 0) continue;
+            recent += TurnCompaction.estimateTextTokens(chars);
+            if (recent >= keepTokens) {
+                for (int next = i; next < history.size(); next++) {
+                    if (history.get(next).getRole() != MsgRole.TOOL) return next;
+                }
+                while (i > 0 && history.get(i).getRole() == MsgRole.TOOL) i--;
+                return i;
+            }
+        }
+        return 0;
     }
 
     private void apply(AgentState state, AgentState candidate) {
@@ -346,7 +378,7 @@ public class ConversationContext {
                                             if (summary.toString()
                                                             .getBytes(StandardCharsets.UTF_8)
                                                             .length
-                                                    > 8192)
+                                                    > MAX_SUMMARY_BYTES)
                                                 throw new ApiFailure(502, "context_summary_limit");
                                         })
                                 .doOnComplete(() -> completed.set(true))
@@ -380,7 +412,7 @@ public class ConversationContext {
                                     config,
                                     input.taskId(),
                                     input.conversationId())
-                            .block(java.time.Duration.ofSeconds(125));
+                            .block();
         } catch (RuntimeException failureDuringSummary) {
             summaryState(input, Thread.currentThread().isInterrupted() ? "CANCELLED" : "FAILED");
             throw failureDuringSummary;
@@ -442,12 +474,12 @@ public class ConversationContext {
                 JSON.writeValueAsString(
                         Map.of(
                                 "version",
-                                2,
+                                SNAPSHOT_VERSION,
                                 "grants",
                                 grants,
                                 "state",
                                 JSON.readTree(portable.toJson())));
-        if (encoded.getBytes(StandardCharsets.UTF_8).length > 2 * 1024 * 1024) return;
+        if (encoded.getBytes(StandardCharsets.UTF_8).length > MAX_CONTEXT_BYTES) return;
         db.update(
                 "INSERT INTO conversation_contexts(task_id,owner_id,conversation_id,through_message_id,history_hash,context_json,context_hash,summary) VALUES(?,?,?,?,?,?,?,?)",
                 input.taskId(),

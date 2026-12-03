@@ -14,7 +14,20 @@
 
 主应用采用 AgentScope Java 2.0.4 HarnessAgent，显式启用上下文持久化和自动压缩。完整消息、上下文快照及摘要存入 MySQL，按用户和会话隔离并关联来源任务。iWork 在每次新任务中重新校验权限，只开放已授权的固定业务工具。
 
-每次请求主模型前，iWork 按 Pi 的做法，用最近一次有效的供应商用量加上新增消息的估算量来判断是否压缩。压缩前的用量以及其他任务的用量不能作基准。iWork 为输出和协议开销预留空间，同时按实际序列化的消息和工具清单执行既有字节上限。近期消息按剩余字节预算和最多 20,000 个估算 token 保留，同批工具调用和回执整体保留或纳入摘要。
+每次请求主模型前，iWork 采用 Pi v1.7.0 的触发规则。上下文 token 数严格大于模型窗口减去 `reserveTokens` 时才触发，默认预留 16,384。估算从最近一次有效的供应商总用量开始，加上此后各条消息的估算值。压缩之前或其他任务的用量已失效，此时重新估算当前请求。文本和工具参数按 UTF-16 长度折算，每条消息除以四后向上取整。AgentScope 的输入用量已含缓存，输出用量已含推理，两者相加即总量。[Pi 用量估算与触发](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/compaction/compaction.ts#L136-L270)
+
+从末尾向前累加消息，默认保留目标为 20,000 tokens。达到或跨过 `keepRecentTokens` 的位置若为用户或助手消息，就从该条开始保留；若为工具回执，就从其后的第一条用户或助手消息开始保留。回执之后没有候选消息时，从发起该批调用的助手消息开始保留。同一批调用与回执始终位于切点的同一侧。全部历史都在保留范围内时没有可摘要的前缀。独立的逐调用字节硬上限仍约束实际请求。原请求超过硬上限时可以把更早的整批消息纳入摘要，摘要合并后仍超限就停止发送。[Pi 默认值](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/settings-defaults.ts) · [Pi 保留边界](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/compaction/compaction.ts#L791-L821)
+
+两个设置分别按模型覆盖、全局设置、内置默认值取值。小窗口模型需显式选取适合的预留量和保留量。下面是 Spring 外部配置示例，模型键替换为 iWork 模型管理返回的 ID。[Pi 设置解析顺序](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/settings-manager.ts#L865-L908)
+
+```properties
+iwork.compaction.reserve-tokens=16384
+iwork.compaction.keep-recent-tokens=20000
+iwork.compaction.models[example-small-model-id].reserve-tokens=2048
+iwork.compaction.models[example-small-model-id].keep-recent-tokens=1500
+```
+
+Pi 摘要沿用模型输出上限。iWork 主请求和摘要每次均按已批准的 2,048 输出 token 预占，序列化输入另计 512 协议余量。每次请求单独计费、检查授权并在 120 秒时超时。分段摘要没有整段共用的 125 秒期限。任务摘要正文另限 8,192 UTF-8 字节，历史重建和快照另限 2 MiB，沿用 #27 资源约束。[Pi 摘要请求](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/compaction/compaction.ts#L695-L743) · [#14 逐调用合同](https://github.com/BurnerK/iWork/blob/117d0e8e4c19e7a4e51f7b9e74099ecbc201aa3b/docs/issue-14-design.md) · [#27 摘要与存储合同](https://github.com/BurnerK/iWork/blob/dffbec0fef543f30cfea953c71bffbe595798496/docs/issue27-context-contract.md)
 
 ## 考虑的备选方案
 
