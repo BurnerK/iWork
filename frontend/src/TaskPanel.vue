@@ -3,7 +3,6 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import ReasoningPart from './ReasoningPart.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import DocumentPanel from './DocumentPanel.vue'
-import MaterialPanel from './MaterialPanel.vue'
 import { ApiError, errorMessage, request } from './api'
 import { submitRun, useRunStream, type RunRequest } from './agUi'
 import type { ToolProgress, ReplyPartsSnapshot } from './apiSchemas'
@@ -114,20 +113,28 @@ const conversationId = ref(props.conversationId)
 const creationUnconfirmed = ref(false)
 const thread = ref<HTMLElement>()
 const showLatest = ref(false)
-const materialsOpen = ref(false)
 const materialsToggle = ref<HTMLButtonElement>()
-const composerTools = ref<HTMLElement>()
-async function toggleMaterials() {
-  materialsOpen.value = !materialsOpen.value
-  if (materialsOpen.value) {
-    await nextTick()
-    composerTools.value?.focus()
+const fileInput = ref<HTMLInputElement>()
+async function uploadFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || materialBusy.value || busy.value || pending.value || materialIds.value.length >= 5)
+    return
+  materialBusy.value = true
+  error.value = ''
+  try {
+    if (!file.size) throw new ApiError(400, 'incomplete_material')
+    if (file.size > 2 * 1024 * 1024) throw new ApiError(413, 'material_too_large')
+    if (!/^.+\.(txt|md)$/i.test(file.name)) throw new ApiError(415, 'unsupported_material')
+    const saved = await request<{ id: string; name: string }>('/api/materials', 'POST', file)
+    rememberMaterialNames([saved])
+    materialIds.value.push(saved.id)
+  } catch (cause) {
+    await failure(cause)
+  } finally {
+    materialBusy.value = false
   }
-}
-function closeMaterials(event: KeyboardEvent) {
-  if (!materialsOpen.value || event.isComposing) return
-  materialsOpen.value = false
-  materialsToggle.value?.focus()
 }
 function trackScroll() {
   const el = thread.value
@@ -745,7 +752,7 @@ onUnmounted(() => {
         />
       </div>
     </Transition>
-    <div class="task-composer" @keydown.esc="closeMaterials">
+    <div class="task-composer">
       <div v-if="queuedItems.length" class="composer-queue">
         <div v-if="queuePaused" class="queue-paused">
           <p class="hint" role="status">队列已暂停</p>
@@ -792,42 +799,6 @@ onUnmounted(() => {
         </details>
       </div>
       <p v-if="queueError" class="error hint" role="alert">{{ queueError }}</p>
-      <div
-        v-show="materialsOpen"
-        id="composer-materials"
-        ref="composerTools"
-        class="composer-materials"
-        role="group"
-        aria-label="资料与成果形式"
-        tabindex="-1"
-      >
-        <label for="task-output">成果形式</label>
-        <select
-          id="task-output"
-          v-model="outputMode"
-          :disabled="busy || !!pending || !!baseVersion"
-        >
-          <option value="TEXT">文字回复</option>
-          <option value="DOCUMENT">Markdown 文档</option>
-        </select>
-        <MaterialPanel
-          v-if="projectId"
-          :key="projectId"
-          :project-id="projectId"
-          v-model="materialIds"
-          :disabled="busy || !!pending"
-          @material-names="rememberMaterialNames"
-          @failure="failure"
-          @uploading="materialBusy = $event"
-        />
-        <MaterialPanel
-          v-model="materialIds"
-          :disabled="busy || !!pending"
-          @material-names="rememberMaterialNames"
-          @failure="failure"
-          @uploading="materialBusy = $event"
-        />
-      </div>
       <form method="post" aria-label="提交任务" @submit.prevent="submit">
         <label for="task-message">工作要求（必填）</label
         ><textarea
@@ -851,6 +822,15 @@ onUnmounted(() => {
         >
           <li v-for="item in selectedMaterials" :key="item.id">
             {{ item.name ?? '文件名暂不可用' }}
+            <button
+              type="button"
+              class="secondary"
+              :disabled="busy || !!pending"
+              :aria-label="'移除 ' + item.name"
+              @click="materialIds = materialIds.filter((id) => id !== item.id)"
+            >
+              ×
+            </button>
           </li>
         </ul>
         <p v-if="baseVersion" class="hint" role="status">
@@ -865,18 +845,23 @@ onUnmounted(() => {
         </p>
         <p v-else-if="outputMode === 'DOCUMENT'" class="hint">成果形式为 Markdown 文档</p>
         <div class="composer-toolbar">
+          <input
+            ref="fileInput"
+            type="file"
+            accept=".txt,.md"
+            aria-label="选择文件"
+            hidden
+            @change="uploadFile"
+          />
           <button
             ref="materialsToggle"
             type="button"
             class="composer-material-toggle"
-            :aria-expanded="materialsOpen"
-            aria-controls="composer-materials"
-            title="资料与成果形式"
-            @click="toggleMaterials"
+            :disabled="busy || !!pending || materialBusy || materialIds.length >= 5"
+            title="支持 UTF-8 TXT 或 Markdown，每份最多 2 MiB，每次最多 5 份"
+            @click="fileInput?.click()"
           >
-            <span aria-hidden="true">＋</span> 资料<span v-if="materialIds.length"
-              >({{ materialIds.length }})</span
-            >
+            {{ materialBusy ? '上传中…' : '上传文件' }}
           </button>
           <label class="composer-label" for="task-model">模型或智能体（必选）</label>
           <select

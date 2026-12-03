@@ -113,8 +113,7 @@ test('queues consecutive follow-ups and switches between pause and send', async 
     if (path === '/api/auth/me') data = user
     if (path === '/api/auth/csrf') data = { token: 'test-token' }
     if (path === '/api/models') data = [{ id: 'model', name: '测试模型' }]
-    if (path === '/api/materials')
-      data = { items: [{ id: 'source', name: '参考资料.txt', byteSize: 3 }], hasMore: false }
+    if (path === '/api/materials') data = { id: 'source', name: '参考资料.txt', byteSize: 3 }
     if (path === '/api/conversations/first') data = conversation
     if (path === '/api/conversations/first/messages')
       data = {
@@ -185,12 +184,10 @@ test('queues consecutive follow-ups and switches between pause and send', async 
   await page.locator('#task-model').selectOption('model')
   await expectComposerLayout(page)
   await expect(message).toBeEditable()
-  await composer.getByRole('button', { name: /资料/ }).click()
-  const output = page.getByRole('combobox', { name: '成果形式', exact: true })
-  await output.selectOption('DOCUMENT')
-  await page.getByLabel(/参考资料\.txt/).check()
-  await output.press('Escape')
-
+  await page
+    .getByLabel('选择文件')
+    .setInputFiles({ name: '参考资料.txt', mimeType: 'text/plain', buffer: Buffer.from('abc') })
+  await expect(page.getByText('参考资料.txt')).toBeVisible()
   await message.fill('草稿')
   await expect(send).toBeEnabled()
   await expect(send).toHaveCSS('padding', '0px')
@@ -208,8 +205,8 @@ test('queues consecutive follow-ups and switches between pause and send', async 
   await expect(message).toBeEmpty()
   await expect(pause).toBeEnabled()
   expect(submissions).toMatchObject([
-    { message: '第一条追问', outputMode: 'DOCUMENT', materialIds: ['source'] },
-    { message: '第二条追问', outputMode: 'DOCUMENT', materialIds: [] },
+    { message: '第一条追问', outputMode: 'TEXT', materialIds: ['source'] },
+    { message: '第二条追问', outputMode: 'TEXT', materialIds: [] },
   ])
   expect(submissions[0]!.requestId).not.toBe(submissions[1]!.requestId)
   await message.fill('第三条追问')
@@ -259,7 +256,7 @@ for (const confirmByPolling of [false, true]) {
       if (path === '/api/auth/csrf') data = { token: 'test-token' }
       if (path === '/api/models') data = [{ id: 'model', name: '测试模型' }]
       if (path === '/api/materials' && submissions.length === 0)
-        data = { items: [{ id: 'source', name: 'source.md', byteSize: 12 }], hasMore: false }
+        data = { id: 'source', name: 'source.md', byteSize: 12 }
       if (path === '/api/conversations/first') data = conversation
       if (path === '/api/conversations' && request.method() === 'POST') {
         created++
@@ -301,22 +298,12 @@ for (const confirmByPolling of [false, true]) {
     await expect(page.getByRole('link', { name: '个人会话' })).toHaveCSS('outline-style', 'solid')
     await page.locator('#task-model').selectOption('model')
     await expectComposerLayout(page)
-    const tools = page.getByRole('button', { name: /^资料/ })
-    const output = page.locator('#task-output')
-    await expect(output).toBeHidden()
+    const tools = page.getByRole('button', { name: '上传文件' })
+    const chooser = page.waitForEvent('filechooser')
     await tools.press('Enter')
-    await expect(output).toBeVisible()
-    await output.selectOption('DOCUMENT')
-    await page.locator('#material-source').check()
-    if (!confirmByPolling) {
-      const refresh = page.getByRole('button', { name: '刷新资料', exact: true })
-      await refresh.hover()
-      await expect(refresh).toHaveCSS('background-color', 'rgb(242, 242, 242)')
-      await expect(refresh).toHaveCSS('color', 'rgb(33, 33, 33)')
-    }
-    await page.keyboard.press('Escape')
-    await expect(tools).toBeFocused()
-    await expect(output).toBeHidden()
+    await (
+      await chooser
+    ).setFiles({ name: 'source.md', mimeType: 'text/markdown', buffer: Buffer.from('# source') })
     await expect(page.getByRole('list', { name: '已选资料' }).getByText('source.md')).toBeVisible()
     const message = page.locator('#task-message')
     await message.hover()
@@ -381,9 +368,6 @@ for (const confirmByPolling of [false, true]) {
     expect(accepted).toHaveLength(1)
     await expect(page.locator('#task-message')).toHaveValue('')
     await page.locator('#task-model').selectOption('model')
-    await tools.click()
-    await output.selectOption('TEXT')
-    await tools.press('Escape')
     await message.fill('单独处理')
     await message.press('Shift+Enter')
     await page.keyboard.insertText('后续要求')
@@ -408,7 +392,7 @@ for (const confirmByPolling of [false, true]) {
     await expect.poll(() => submissions.length).toBe(confirmByPolling ? 2 : 3)
     expect(created).toBe(1)
     expect(submissions[0]?.materialIds).toEqual(['source'])
-    expect(submissions[0]?.outputMode).toBe('DOCUMENT')
+    expect(submissions[0]?.outputMode).toBe('TEXT')
     expect(submissions[0]).toMatchObject({ message: '整理资料', modelId: 'model' })
     expect(submissions.at(-1)).toMatchObject({
       message: '单独处理\n后续要求',
@@ -461,31 +445,21 @@ test.describe('touch composer', () => {
     await expect(page.getByText('项目归属', { exact: true })).toHaveCount(0)
     const composer = page.locator('.task-composer')
     const message = page.getByRole('textbox', { name: '工作要求（必填）' })
-    const tools = page.getByRole('button', { name: /^资料/ })
+    const tools = page.getByRole('button', { name: '上传文件' })
     const target = page.getByRole('combobox', { name: '模型或智能体（必选）' })
     const send = page.getByRole('button', { name: '提交任务' })
     await target.selectOption('model')
     await expectComposerLayout(page)
     const initialHeight = (await message.boundingBox())!.height
 
-    await tools.tap()
-    await page.getByLabel(/project\.md/).check()
-    await page.getByLabel('选择文件（必填）').setInputFiles({
+    await page.getByLabel('选择文件').setInputFiles({
       name: upload.name,
       mimeType: 'text/markdown',
       buffer: Buffer.from('# 新资料'),
     })
-    await page.getByRole('button', { name: '上传并保存原文' }).tap()
-    await expect(page.getByText('已保存：upload.md')).toBeVisible()
-    await tools.tap()
     const selected = page.getByRole('list', { name: '已选资料' })
-    await expect(selected.getByText('project.md')).toBeVisible()
     await expect(selected.getByText('upload.md')).toBeVisible()
     await expect(composer.getByText('基于《原始方案》版本 2 修改。')).toBeVisible()
-    await tools.tap()
-    await page.getByLabel(/project\.md/).uncheck()
-    await tools.tap()
-    await expect(selected.getByText('project.md')).toHaveCount(0)
 
     await message.fill('多行工作要求\n'.repeat(12))
     expect((await message.boundingBox())!.height).toBeGreaterThan(initialHeight)
@@ -697,7 +671,7 @@ for (const width of [390, 1280]) {
       if (pathname === '/api/conversations/first/ag-ui') {
         const submitted = submittedRun(route)
         const version = versions[tasks.length]!
-        expect(submitted.outputMode).toBe('DOCUMENT')
+        expect(submitted.outputMode).toBe(tasks.length ? 'DOCUMENT' : 'TEXT')
         expect(submitted.baseVersionId).toBe(tasks.length ? versions[0]!.versionId : undefined)
         const task = {
           id: version.taskId,
@@ -747,9 +721,6 @@ for (const width of [390, 1280]) {
       .filter({ hasText: '已整理本周完成事项。' })
     const firstCard = firstReply.getByRole('button', { name: '项目周报 · 版本 1' })
     await page.locator('#task-model').selectOption('model')
-    await page.getByRole('button', { name: '资料', exact: true }).click()
-    await page.locator('#task-output').selectOption('DOCUMENT')
-    await page.getByRole('button', { name: '资料', exact: true }).click()
     await draft.fill(`生成项目周报。\n${'本周事项。\n'.repeat(28)}`)
     await send.click()
 
