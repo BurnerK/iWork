@@ -57,6 +57,7 @@ CREATE TABLE models (
     output_price DECIMAL(18,6) NOT NULL,
     enabled BOOLEAN NOT NULL,
     context_window INT NULL,
+    public_reasoning VARCHAR(16) NOT NULL DEFAULT 'AUTO',
     CONSTRAINT model_prices CHECK (input_price >= 0 AND output_price >= 0),
     CONSTRAINT model_context_window CHECK (context_window BETWEEN 8192 AND 131072)
 ) ENGINE=InnoDB;
@@ -122,6 +123,9 @@ CREATE TABLE tasks (
     reply_task_id CHAR(36) CHARACTER SET ascii NULL,
     continued_from_id CHAR(36) CHARACTER SET ascii NULL,
     tool_progress JSON NULL,
+    parts_snapshot JSON NULL,
+    parts_revision BIGINT NOT NULL DEFAULT 0,
+    checkpoint_reply MEDIUMTEXT NULL,
     UNIQUE(owner_id,request_id),
     UNIQUE(active_conversation),
     FOREIGN KEY(owner_id) REFERENCES users(id),
@@ -222,6 +226,13 @@ CREATE TABLE model_calls (
     usage_at TIMESTAMP(6) NULL,
     ended_at TIMESTAMP(6) NULL,
     error_code VARCHAR(40) CHARACTER SET ascii NULL,
+    request_model VARCHAR(200) NULL,
+    request_window INT NULL,
+    system_tokens INT NULL,
+    definition_tokens INT NULL,
+    conversation_tokens INT NULL,
+    tool_tokens INT NULL,
+    summary_tokens INT NULL,
     FOREIGN KEY(task_id) REFERENCES tasks(id),
     FOREIGN KEY(owner_id) REFERENCES users(id),
     FOREIGN KEY(model_id) REFERENCES models(id),
@@ -320,3 +331,15 @@ CREATE TABLE project_documents (
     FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
     FOREIGN KEY(document_id) REFERENCES documents(id)
 ) ENGINE=InnoDB;
+
+CREATE TABLE web_search_settings (
+    id INT PRIMARY KEY,
+    revision BIGINT NOT NULL,
+    provider VARCHAR(16) NOT NULL,
+    instance_url VARCHAR(2048) NOT NULL,
+    encrypted_key TEXT NULL,
+    internal_networks TEXT NULL
+) ENGINE=InnoDB;
+INSERT INTO web_search_settings (id, revision, provider, instance_url) VALUES
+    (1, 0, '', ''),
+    (2, 0, '', '');

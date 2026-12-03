@@ -2470,9 +2470,9 @@ paths:
           type: string
       responses:
         "200":
-          description: AG-UI SSE。发送完整回复快照和后续正文更新。CUSTOM iwork.tool 按序发送工具开始和结果，同一次调用使用同一
-            id。RUN_FINISHED 表示业务完成，文档任务的 result 包含已保存的 versionId、title 和 versionNumber。业务失败使用
-            RUN_ERROR。
+          description: AG-UI SSE。发送完整回复快照和后续正文更新。CUSTOM iwork.context_usage 在主调用进行中推送最新用量快照，结构同任务列表的
+            contextUsage。CUSTOM iwork.tool 按序发送工具开始和结果，同一次调用使用同一 id。RUN_FINISHED 表示业务完成，文档任务的
+            result 包含已保存的 versionId、title 和 versionNumber。业务失败使用 RUN_ERROR。
           content:
             text/event-stream:
               schema:
@@ -3244,6 +3244,49 @@ components:
           type: string
         summary:
           type: string
+    io.iwork.conversation.TaskService.ContextUsage:
+      required:
+      - breakdown
+      - callId
+      - inputTokens
+      - model
+      - outputEstimated
+      - outputTokens
+      - sentMicros
+      - updatedMicros
+      - window
+      type: object
+      properties:
+        breakdown:
+          type: object
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/io.iwork.model.ContextBreakdown"
+        callId:
+          type: string
+        inputTokens:
+          type: integer
+          description: 供应商回报的本次输入 token 数
+          format: int64
+          nullable: true
+        model:
+          type: string
+          nullable: true
+        outputEstimated:
+          type: boolean
+        outputTokens:
+          type: integer
+          format: int64
+        sentMicros:
+          type: integer
+          format: int64
+        updatedMicros:
+          type: integer
+          format: int64
+        window:
+          type: integer
+          format: int32
+          nullable: true
     io.iwork.conversation.TaskService.Message:
       type: object
       properties:
@@ -3350,6 +3393,7 @@ components:
     io.iwork.conversation.TaskService.TaskPage:
       required:
       - confirmedRequestId
+      - contextUsage
       - hasMore
       - items
       - previousParts
@@ -3363,6 +3407,11 @@ components:
           type: string
           description: requestId 匹配本会话已受理任务时返回该值，否则返回 null
           nullable: true
+        contextUsage:
+          type: object
+          nullable: true
+          allOf:
+          - $ref: "#/components/schemas/io.iwork.conversation.TaskService.ContextUsage"
         hasMore:
           type: boolean
         items:
@@ -3448,6 +3497,31 @@ components:
         size:
           type: integer
           format: int32
+    io.iwork.model.ContextBreakdown:
+      required:
+      - conversation
+      - definitions
+      - summary
+      - system
+      - tools
+      type: object
+      properties:
+        conversation:
+          type: integer
+          format: int32
+        definitions:
+          type: integer
+          format: int32
+        summary:
+          type: integer
+          format: int32
+        system:
+          type: integer
+          format: int32
+        tools:
+          type: integer
+          format: int32
+      description: 最近一次主调用的输入分类估算（token）
     io.iwork.model.ModelService.AvailableModel:
       type: object
       properties:

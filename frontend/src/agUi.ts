@@ -1,5 +1,7 @@
 import { shallowRef, watch } from 'vue'
 import {
+  contextUsageSchema,
+  type ContextUsage,
   replyPartsSnapshot,
   type ReplyPartsSnapshot,
   toolProgress,
@@ -73,7 +75,11 @@ export async function submitRun(threadId: string, { requestId, message, ...optio
   throw new ApiError(503, 'invalid_response')
 }
 
-export function useRunStream(runningTaskId: () => string | undefined, onFinished: () => void) {
+export function useRunStream(
+  runningTaskId: () => string | undefined,
+  onFinished: () => void,
+  onUsage?: (usage: ContextUsage) => void
+) {
   const liveParts = shallowRef<ReplyPartsSnapshot>()
   const liveReply = shallowRef<{ taskId: string; content: string }>()
   const liveTools = shallowRef<{ taskId: string; events: ToolProgress[] }>()
@@ -110,6 +116,11 @@ export function useRunStream(runningTaskId: () => string | undefined, onFinished
             events = []
             return
           case 'CUSTOM': {
+            if (update.name === 'iwork.context_usage') {
+              const usage = contextUsageSchema.safeParse(update.value)
+              if (usage.success) onUsage?.(usage.data)
+              return
+            }
             if (update.name === 'iwork.parts_snapshot') {
               const parsed = replyPartsSnapshot.safeParse(update.value)
               if (parsed.success && parsed.data.taskId === taskId)

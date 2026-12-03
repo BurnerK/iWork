@@ -162,7 +162,29 @@ const diagnostic = z.object({
   ),
 })
 const page = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), hasMore: flag })
+const tokenCount = number.int().nonnegative()
+export const contextUsageSchema = z.object({
+  callId: text,
+  model: nullableText,
+  window: number.int().positive().nullable(),
+  inputTokens: tokenCount.nullable(),
+  outputTokens: tokenCount,
+  outputEstimated: flag,
+  sentMicros: tokenCount,
+  updatedMicros: tokenCount,
+  breakdown: z
+    .object({
+      system: tokenCount,
+      definitions: tokenCount,
+      conversation: tokenCount,
+      tools: tokenCount,
+      summary: tokenCount,
+    })
+    .nullable(),
+})
+export type ContextUsage = z.infer<typeof contextUsageSchema>
 const taskPage = page(task).extend({
+  contextUsage: contextUsageSchema.nullish(),
   previousParts: z.record(text, replyPartsSnapshot).optional(),
   queuedCount: number.int().nonnegative(),
   queuePaused: flag,

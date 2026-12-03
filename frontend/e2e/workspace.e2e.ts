@@ -762,3 +762,120 @@ for (const width of [390, 1280]) {
     await expect(dialog.getByRole('heading', { name: '修订正文：增加上线进度' })).toBeVisible()
   })
 }
+
+test('context ring follows the latest call across drafts, model changes and reloads', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 740 })
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventTarget {
+      onUsage = (event: CustomEvent) =>
+        this.dispatchEvent(
+          new MessageEvent('message', {
+            data: JSON.stringify({
+              type: 'CUSTOM',
+              name: 'iwork.context_usage',
+              value: event.detail,
+            }),
+          })
+        )
+      constructor() {
+        super()
+        window.addEventListener('test-usage', this.onUsage)
+      }
+      close() {
+        window.removeEventListener('test-usage', this.onUsage)
+      }
+    } as unknown as typeof EventSource
+  })
+  const call = {
+    callId: 'call-1',
+    model: 'writer',
+    sentMicros: 1,
+    updatedMicros: 1,
+    outputEstimated: true,
+    outputTokens: 0,
+    window: 10000,
+    inputTokens: 2500 as number | null,
+    breakdown: { system: 100, definitions: 200, conversation: 400, tools: 1700, summary: 100 },
+  }
+  let contextUsage: typeof call | null = null
+  await page.route('**/api/**', (route) => {
+    const responses: Record<string, unknown> = {
+      '/api/auth/me': user,
+      '/api/models': [
+        { id: 'writer', name: 'Writer' },
+        { id: 'reader', name: 'Reader' },
+      ],
+      '/api/conversations/first': conversation,
+      '/api/conversations/first/tasks': {
+        ...emptyTaskPage,
+        contextUsage,
+        items: [{ id: 'running', requestId: 'req', status: 'RUNNING', executionState: 'RUNNING' }],
+      },
+    }
+    return route.fulfill({
+      json: envelope(responses[new URL(route.request().url()).pathname] ?? emptyPage),
+    })
+  })
+  await page.goto('/#/conversations/first')
+  const ring = page.getByRole('button', { name: /查看上下文用量/ })
+  const details = page.getByRole('region', { name: '上下文用量' })
+  const model = page.locator('#task-model')
+  await expect(model).toBeVisible()
+  await expect(ring).toHaveCount(0)
+  await page.locator('#task-message').fill('草稿')
+  await expect(ring).toHaveCount(0)
+  const sendUsage = (snapshot: typeof call) =>
+    page.evaluate(
+      (value) => window.dispatchEvent(new CustomEvent('test-usage', { detail: value })),
+      snapshot
+    )
+  await expect(page.locator('.composer-send')).toBeEnabled()
+  await sendUsage(call)
+  await expect(ring).toBeVisible()
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 740 })
+    const bounds = (await ring.boundingBox())!
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual((await model.boundingBox())!.x)
+  }
+  await ring.focus()
+  await page.keyboard.press('Tab')
+  await expect(model).toBeFocused()
+  await ring.press('Enter')
+  await expect(details).toContainText('2,500 / 10,000')
+  await expect(details).toContainText('工具调用与结果')
+  for (const n of [100, 200]) {
+    await sendUsage({ ...call, updatedMicros: n, outputTokens: n })
+    await expect(details).toContainText(
+      '已用 约 ' + (2500 + n).toLocaleString('zh-CN') + ' / 10,000'
+    )
+    await expect(ring).toHaveAccessibleName('查看上下文用量，已用 ' + (25 + n / 100) + '%')
+  }
+  await sendUsage({ ...call, updatedMicros: 201, outputEstimated: false, outputTokens: 190 })
+  await expect(details).toContainText('已用 2,690 / 10,000')
+  await ring.press('Escape')
+  await expect(details).toBeHidden()
+  await expect(ring).toBeFocused()
+  await page.locator('#task-message').fill('一条尚未发送的新消息')
+  await page.locator('#task-model').selectOption('reader')
+  await expect(ring).toHaveAccessibleName('查看上下文用量，已用 27%')
+  contextUsage = {
+    ...call,
+    callId: 'call-2',
+    sentMicros: 300,
+    updatedMicros: 300,
+    inputTokens: null,
+    breakdown: { ...call.breakdown, tools: 2200 },
+  }
+  await expect(ring).toHaveAccessibleName('查看上下文用量，已用 30%')
+  await sendUsage({ ...call, updatedMicros: 500 })
+  await expect(ring).toHaveAccessibleName('查看上下文用量，已用 30%')
+  await page.reload()
+  await ring.click()
+  await expect(details).not.toContainText(/最近一次调用|writer|本次已生成/)
+  await expect(details).toContainText('约 3,000 / 10,000')
+  await expect(details).toBeInViewport({ ratio: 1 })
+  await page.mouse.click(2, 2)
+  await expect(details).toBeHidden()
+})

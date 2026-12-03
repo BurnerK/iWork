@@ -148,12 +148,32 @@ class TaskController {
                                             ? Flux.empty()
                                             : Flux.just(taskEvent(current));
                             reply.status = current.status();
-                            if (current.status().equals("RUNNING")
-                                    || current.status().equals("QUEUED")) {
-                                return state.concatWith(
+                            if (current.status().equals("RUNNING")) {
+                                var parts =
                                         tasks.liveUpdates(caller, current)
-                                                .concatMapIterable(reply::update));
+                                                .concatMapIterable(reply::update);
+                                var meter =
+                                        Flux.interval(Duration.ZERO, Duration.ofMillis(500))
+                                                .onBackpressureLatest()
+                                                .publishOn(Schedulers.boundedElastic(), 1)
+                                                .concatMapIterable(
+                                                        tick ->
+                                                                reply.usage(
+                                                                        tasks.observedUsage(
+                                                                                caller, current)));
+                                return state.concatWith(
+                                        parts.publish(
+                                                shared ->
+                                                        shared.mergeWith(
+                                                                meter.takeUntilOther(
+                                                                        shared.ignoreElements()))));
                             }
+                            if (current.status().equals("QUEUED")) return state;
+                            state =
+                                    state.concatWith(
+                                            Flux.fromIterable(
+                                                    reply.usage(
+                                                            tasks.observedUsage(caller, current))));
                             reply.finished = true;
                             return state.concatWith(
                                             Flux.fromIterable(
@@ -187,6 +207,13 @@ class TaskController {
         private boolean open;
         private int sentTools;
         private ReplyParts previous;
+        private TaskService.ContextUsage lastUsage;
+
+        List<AguiEvent> usage(TaskService.ContextUsage next) {
+            if (next == null || next.equals(lastUsage)) return List.of();
+            lastUsage = next;
+            return List.of(new AguiEvent.Custom(threadId, runId, "iwork.context_usage", next));
+        }
 
         AgUiReply(TaskService.Task task, boolean restoreReply) {
             this.threadId = task.conversationId();

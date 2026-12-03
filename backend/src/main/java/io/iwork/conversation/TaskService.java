@@ -5,6 +5,7 @@ import io.iwork.conversation.TaskRunner.ToolProgress;
 import io.iwork.identity.ApiFailure;
 import io.iwork.identity.Caller;
 import io.iwork.identity.IdentityService;
+import io.iwork.model.ContextBreakdown;
 import io.iwork.model.ModelAuthorization;
 import io.iwork.prompts.IWorkPrompts;
 import jakarta.annotation.PreDestroy;
@@ -393,6 +394,62 @@ public class TaskService implements ApplicationRunner {
 
     public record QueuedItem(String id, String summary) {}
 
+    public record ContextUsage(
+            String callId,
+            String model,
+            Integer window,
+            Long inputTokens,
+            long outputTokens,
+            boolean outputEstimated,
+            long sentMicros,
+            long updatedMicros,
+            ContextBreakdown breakdown) {}
+
+    ContextUsage observedUsage(Caller caller, Task task) {
+        if (identity.verify(caller, false).mustChangePassword())
+            throw new ApiFailure(403, "password_change_required");
+        return latestUsage(task.conversationId(), caller.id(), task.id());
+    }
+
+    private ContextUsage latestUsage(String conversationId, String ownerId, String taskId) {
+        return db
+                .query(
+                        """
+                SELECT c.*, CAST(UNIX_TIMESTAMP(c.sent_at)*1000000 AS UNSIGNED) AS sent_us,
+                       CAST(UNIX_TIMESTAMP(COALESCE(c.usage_at,c.sent_at))*1000000 AS UNSIGNED) AS updated_us
+                FROM model_calls c JOIN tasks t ON t.id=c.task_id
+                WHERE t.conversation_id=? AND c.owner_id=? AND c.purpose='MAIN' AND c.sent_at IS NOT NULL
+                AND (? IS NULL OR c.task_id=?) ORDER BY c.sent_at DESC,c.id DESC LIMIT 1
+                """,
+                        (r, n) ->
+                                new ContextUsage(
+                                        r.getString("id"),
+                                        r.getString("request_model"),
+                                        r.getObject("request_window", Integer.class),
+                                        r.getObject("provider_input", Long.class),
+                                        r.getObject("provider_output") == null
+                                                ? (r.getLong("output_bytes") + 3) / 4
+                                                : r.getLong("provider_output"),
+                                        r.getObject("provider_output") == null,
+                                        r.getLong("sent_us"),
+                                        r.getLong("updated_us"),
+                                        r.getObject("system_tokens") == null
+                                                ? null
+                                                : new ContextBreakdown(
+                                                        r.getInt("system_tokens"),
+                                                        r.getInt("definition_tokens"),
+                                                        r.getInt("conversation_tokens"),
+                                                        r.getInt("tool_tokens"),
+                                                        r.getInt("summary_tokens"))),
+                        conversationId,
+                        ownerId,
+                        taskId,
+                        taskId)
+                .stream()
+                .findFirst()
+                .orElse(null);
+    }
+
     public record TaskPage(
             List<Task> items,
             boolean hasMore,
@@ -401,7 +458,8 @@ public class TaskService implements ApplicationRunner {
             long queuePauseVersion,
             List<QueuedItem> queuedItems,
             Map<String, ReplyParts> previousParts,
-            String confirmedRequestId) {}
+            String confirmedRequestId,
+            ContextUsage contextUsage) {}
 
     private record QueueHead(String taskId, String conversationId, Caller caller) {}
 
@@ -601,7 +659,8 @@ public class TaskService implements ApplicationRunner {
                                             .map(Task::replyTaskId)
                                             .toList(),
                                     true),
-                            confirmed);
+                            confirmed,
+                            page == 0 ? latestUsage(conversationId, caller.id(), null) : null);
                 });
     }
 

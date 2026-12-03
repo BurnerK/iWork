@@ -1254,6 +1254,9 @@ button[aria-disabled='true'] {
   text-overflow: ellipsis;
   font-size: var(--text-ui);
 }
+.composer-toolbar .context-usage ~ select {
+  margin-inline-start: 0;
+}
 .composer-toolbar .composer-material-toggle {
   flex: none;
   padding: 6px 8px;

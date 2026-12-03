@@ -383,6 +383,7 @@ class ModelExecutionTest {
                             .GET()
                             .build();
             for (int connection = 0; connection < 2; connection++) {
+                String expectedEvent = connection == 0 ? "模型完成" : "iwork.context_usage";
                 var snapshot =
                         pool.submit(
                                 () -> {
@@ -392,13 +393,46 @@ class ModelExecutionTest {
                                                     HttpResponse.BodyHandlers.ofLines());
                                     assertThat(response.statusCode()).isEqualTo(200);
                                     try (var lines = response.body()) {
-                                        return lines.filter(line -> line.contains("模型完成"))
-                                                .findFirst()
-                                                .orElseThrow();
+                                        var frames =
+                                                lines.filter(line -> line.contains(expectedEvent))
+                                                        .iterator();
+                                        String frame = frames.next();
+                                        if (expectedEvent.equals("iwork.context_usage")) {
+                                            for (int growth = 0; growth < 2; growth++) {
+                                                var usage =
+                                                        json.readTree(
+                                                                        frame.substring(
+                                                                                frame.indexOf('{')))
+                                                                .get("value");
+                                                long prior = usage.get("outputTokens").asLong();
+                                                assertThat(
+                                                                storageStream
+                                                                        .tryEmitNext(
+                                                                                "{\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"additional hidden tokens\"}}]}")
+                                                                        .isSuccess())
+                                                        .isTrue();
+                                                frame = frames.next();
+                                                var updated =
+                                                        json.readTree(
+                                                                        frame.substring(
+                                                                                frame.indexOf('{')))
+                                                                .get("value");
+                                                assertThat(updated.get("callId"))
+                                                        .isEqualTo(usage.get("callId"));
+                                                assertThat(updated.get("outputTokens").asLong())
+                                                        .isGreaterThan(prior);
+                                            }
+                                        }
+                                        return frame;
                                     }
                                 });
-                assertThat(snapshot.get(5, java.util.concurrent.TimeUnit.SECONDS))
-                        .doesNotContain("private-reasoning-fixture");
+                String frame = snapshot.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(frame).doesNotContain("private-reasoning-fixture");
+                if (connection == 1) {
+                    var usage = json.readTree(frame.substring(frame.indexOf('{'))).get("value");
+                    assertThat(usage.get("outputEstimated").asBoolean()).isTrue();
+                    assertThat(usage.get("outputTokens").asLong()).isPositive();
+                }
             }
             assertThat(admin.request("GET", "/api/tasks/" + stored, null, false).body())
                     .contains("RUNNING");
@@ -473,6 +507,23 @@ class ModelExecutionTest {
                                 .body());
         assertThat(auxiliaryCalls.size()).isEqualTo(3);
         assertThat(auxiliaryCalls.toString()).contains("MAIN", "SUMMARY", "OVERFLOW");
+        var context =
+                json.readTree(
+                                admin.request(
+                                                "GET",
+                                                "/api/conversations/" + cid + "/tasks",
+                                                null,
+                                                false)
+                                        .body())
+                        .get("contextUsage");
+        assertThat(context.get("callId").asString())
+                .isEqualTo(auxiliaryCalls.get(0).get("id").asString());
+        assertThat(context.get("model").asString()).isEqualTo("writer");
+        assertThat(context.get("window").asInt()).isEqualTo(131072);
+        assertThat(context.get("inputTokens").asInt()).isEqualTo(100);
+        assertThat(context.get("outputTokens").asLong()).isEqualTo(20);
+        assertThat(context.get("outputEstimated").asBoolean()).isFalse();
+        assertThat(context.at("/breakdown/system").asInt()).isPositive();
         var missing = submit(admin, cid, modelId, "missing");
         awaitStatus(admin, missing, "COMPLETED");
         var missingCall =
@@ -583,6 +634,23 @@ class ModelExecutionTest {
         assertThat(requests.get()).isEqualTo(count + 4);
         assertThat(admin.request("GET", "/api/tasks/" + capped, null, false).body())
                 .contains("model_attempt_limit");
+        var cappedCalls =
+                json.readTree(
+                        admin.request("GET", "/api/tasks/" + capped + "/calls", null, false)
+                                .body());
+        ledger.observe(missingCall.get("id").asString(), 0, 100L, 20L, "late-provider-id");
+        var latest =
+                json.readTree(
+                                admin.request(
+                                                "GET",
+                                                "/api/conversations/" + cid + "/tasks",
+                                                null,
+                                                false)
+                                        .body())
+                        .get("contextUsage");
+        assertThat(latest.get("callId").asString())
+                .isEqualTo(cappedCalls.get(3).get("id").asString());
+        assertThat(latest.at("/breakdown/definitions").asInt()).isZero();
         var guardConversation =
                 json.readTree(admin.request("POST", "/api/conversations", "{}", true).body())
                         .get("id")

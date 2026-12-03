@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import ContextUsageButton from './ContextUsageButton.vue'
 import ReasoningPart from './ReasoningPart.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import DocumentPanel from './DocumentPanel.vue'
 import { ApiError, errorMessage, request } from './api'
 import { submitRun, useRunStream, type RunRequest } from './agUi'
-import type { ToolProgress, ReplyPartsSnapshot } from './apiSchemas'
+import type { ContextUsage, ToolProgress, ReplyPartsSnapshot } from './apiSchemas'
 const props = defineProps<{
   conversationId?: string
   ownerId: string
@@ -41,6 +42,18 @@ type Message = {
 }
 type Page<T> = { items: T[]; hasMore: boolean }
 type TaskPage = Page<Task> & { previousParts?: Record<string, ReplyPartsSnapshot> }
+const contextUsage = ref<ContextUsage | null>(null)
+function acceptUsage(next: ContextUsage) {
+  const previous = contextUsage.value
+  if (previous) {
+    const order =
+      next.sentMicros - previous.sentMicros ||
+      next.callId.localeCompare(previous.callId) ||
+      next.updatedMicros - previous.updatedMicros
+    if (order < 0) return
+  }
+  contextUsage.value = next
+}
 const previousParts = reactive(new Map<string, ReplyPartsSnapshot['parts']>())
 type QueuedItem = { id: string; summary: string }
 const models = ref<{ id: string; name: string }[]>([]),
@@ -152,7 +165,11 @@ function returnToLatest() {
   thread.value?.focus({ preventScroll: true })
 }
 const runningTask = computed(() => tasks.value.find((task) => task.status === 'RUNNING'))
-const { liveReply, liveTools, liveParts } = useRunStream(() => runningTask.value?.id, load)
+const { liveReply, liveTools, liveParts } = useRunStream(
+  () => runningTask.value?.id,
+  load,
+  acceptUsage
+)
 watch([liveReply, liveTools, liveParts], keepFollowing, { flush: 'post' })
 const storageKey = computed(() => `iwork-pending:${props.ownerId}:${conversationId.value}`)
 const draftKey = computed(() => `iwork-first-send:${props.ownerId}`)
@@ -323,6 +340,7 @@ async function load() {
         queuedItems: QueuedItem[]
         queuePaused: boolean
         queuePauseVersion: number
+        contextUsage?: ContextUsage | null
         confirmedRequestId: string | null
       }
     >(`/api/conversations/${conversationId.value}/tasks${pendingQuery}`)
@@ -331,6 +349,7 @@ async function load() {
       `/api/conversations/${conversationId.value}/messages?after=${messages.value.at(-1)?.id || 0}`
     )
     if (disposed) return
+    if (recent.contextUsage) acceptUsage(recent.contextUsage)
     if (taskRevision === executionRevision) {
       for (const [id, history] of Object.entries(recent.previousParts ?? {}))
         previousParts.set(id, history.parts)
@@ -886,6 +905,7 @@ onUnmounted(() => {
           >
             {{ materialBusy ? '上传中…' : '上传文件' }}
           </button>
+          <ContextUsageButton :usage="contextUsage" />
           <label class="composer-label" for="task-model">模型或智能体（必选）</label>
           <select
             id="task-model"

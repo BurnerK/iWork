@@ -137,15 +137,10 @@ public class GovernedModel {
                                                             ModelCredentials.requireOrigin(
                                                                     approved, request.getUrl());
                                                             boolean display =
-                                                                    !mode.equals("NONE")
-                                                                            && purpose.equals(
-                                                                                    "MAIN")
-                                                                            && allowsThinking(
-                                                                                    request,
-                                                                                    call
-                                                                                            .modelName());
+                                                                    recordRequest(
+                                                                            call, purpose, request,
+                                                                            mode);
                                                             selectReasoning(display);
-                                                            ledger.sent(call.id());
                                                             return transport.stream(request)
                                                                     .map(
                                                                             raw ->
@@ -243,10 +238,17 @@ public class GovernedModel {
                 && Set.of("deepseek-flash", "deepseek-v4-pro").contains(model);
     }
 
-    private boolean allowsThinking(HttpRequest request, String model) {
+    private boolean recordRequest(
+            ModelCallLedger.Attempt call, String purpose, HttpRequest request, String mode) {
+        if (!purpose.equals("MAIN")) {
+            ledger.sent(call.id(), null);
+            return false;
+        }
         var body = json.readTree(request.getBody());
-        return URI.create(request.getUrl()).getRawPath().endsWith("/chat/completions")
-                && model.equals(body.path("model").asString(""))
+        ledger.sent(call.id(), ContextBreakdown.estimate(body, call.modelName()));
+        return !mode.equals("NONE")
+                && URI.create(request.getUrl()).getRawPath().endsWith("/chat/completions")
+                && call.modelName().equals(body.path("model").asString(""))
                 && (!body.has("thinking")
                         || "enabled".equals(body.path("thinking").path("type").asString("")));
     }

@@ -106,7 +106,7 @@ public class ModelCallLedger implements ApplicationRunner {
                         throw new ApiFailure(402, "budget_exhausted");
                     String id = UUID.randomUUID().toString();
                     db.update(
-                            "INSERT INTO model_calls(id,task_id,owner_id,model_id,purpose,input_estimate,input_price,output_price,currency,reservation) VALUES(?,?,?,?,?,?,?,?,(SELECT currency FROM model_settings WHERE id=1),?)",
+                            "INSERT INTO model_calls(id,task_id,owner_id,model_id,purpose,input_estimate,input_price,output_price,currency,reservation,request_model,request_window) VALUES(?,?,?,?,?,?,?,?,(SELECT currency FROM model_settings WHERE id=1),?,?,?)",
                             id,
                             input.taskId(),
                             input.caller().id(),
@@ -115,7 +115,9 @@ public class ModelCallLedger implements ApplicationRunner {
                             inputBytes + 512,
                             model.get("input_price"),
                             model.get("output_price"),
-                            reservation);
+                            reservation,
+                            model.get("model_name"),
+                            window);
                     db.update(
                             "UPDATE budgets SET reserved=reserved+? WHERE user_id=?",
                             reservation,
@@ -131,7 +133,18 @@ public class ModelCallLedger implements ApplicationRunner {
                 });
     }
 
-    public void sent(String id) {
+    public void sent(String id, ContextBreakdown usage) {
+        if (usage != null) {
+            db.update(
+                    "UPDATE model_calls SET sent_at=COALESCE(sent_at,CURRENT_TIMESTAMP(6)),system_tokens=?,definition_tokens=?,conversation_tokens=?,tool_tokens=?,summary_tokens=? WHERE id=?",
+                    usage.system(),
+                    usage.definitions(),
+                    usage.conversation(),
+                    usage.tools(),
+                    usage.summary(),
+                    id);
+            return;
+        }
         db.update(
                 "UPDATE model_calls SET sent_at=COALESCE(sent_at,CURRENT_TIMESTAMP(6)) WHERE id=?",
                 id);
