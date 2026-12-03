@@ -95,6 +95,7 @@ public class HarnessTaskRunner implements TaskRunner {
                                         preparedDocument,
                                         input.instructions()))
                         .model(mainModel)
+                        .middleware(new TruncatedToolBatch(mainModel))
                         .toolkit(toolkit)
                         .maxIters(ModelCallLedger.MAX_CALLS)
                         .maxRetries(1)
