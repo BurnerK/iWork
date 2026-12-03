@@ -974,10 +974,12 @@ class MaterialParsingTest {
                                 .asString())
                 .isEqualTo("😀尾");
         assertThat(admin.send("GET", longPath + "?offset=12000", null).statusCode()).isEqualTo(400);
+        int submissionsBeforeDuplicate = parseRequests.get();
         var duplicateTask = task(admin, model, material, "duplicate-material");
         var duplicate =
                 json.readTree(
                         admin.send("GET", "/api/tasks/" + duplicateTask + "/parses", null).body());
+        assertThat(parseRequests.get()).isEqualTo(submissionsBeforeDuplicate + 1);
         assertThat(duplicate.size()).isEqualTo(1);
         assertThat(duplicate.get(0).get("status").asString()).isEqualTo("COMPLETED");
         assertThat(duplicate.get(0).get("characters").isNull()).isFalse();

@@ -7,7 +7,6 @@ import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
 import io.agentscope.core.message.*;
 import io.agentscope.core.state.InMemoryAgentStateStore;
-import io.agentscope.core.tool.Toolkit;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.iwork.conversation.TaskRunner;
 import io.iwork.model.*;
@@ -60,10 +59,7 @@ public class HarnessTaskRunner implements TaskRunner {
 
     private String run(Input input) {
         var attachments = parsing.attachments(input);
-        // Repeated reads share one parse record; do not race its initial manager submission.
-        var toolkit =
-                new Toolkit(
-                        io.agentscope.core.tool.ToolkitConfig.builder().parallel(false).build());
+        var toolkit = new TaskToolkit();
         if (!attachments.isEmpty()) toolkit.registerTool(parsing.new Tools(input, attachments));
         var documentTools = documents.new Tools(input);
         boolean preparedDocument =
