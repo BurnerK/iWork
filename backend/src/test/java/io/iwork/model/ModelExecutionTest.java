@@ -142,33 +142,28 @@ class ModelExecutionTest {
                     models.forTask(input, "OVERFLOW").stream(List.of(message), List.of(), null)
                             .blockLast();
                 }
-                if (input.message().contains("attempt-limit")) {
+                if (input.message().contains("continued-rounds")) {
                     var message =
                             io.agentscope.core.message.Msg.builder()
                                     .name("user")
                                     .role(io.agentscope.core.message.MsgRole.USER)
                                     .textContent("摘要")
                                     .build();
-                    for (int i = 0; i < 2; i++)
+                    for (int i = 0; i < 3; i++)
                         models.forTask(input, "SUMMARY").stream(List.of(message), List.of(), null)
                                 .blockLast();
-                    assertThat(
-                                    org.assertj.core.api.Assertions.catchThrowable(
-                                            () ->
-                                                    models.forTask(input, "SUMMARY").stream(
-                                                                    List.of(message),
-                                                                    List.of(),
-                                                                    null)
-                                                            .blockLast()))
-                            .hasMessageContaining("model_attempt_limit");
                     var tool =
                             io.agentscope.core.model.ToolSchema.builder()
                                     .name("web_fetch")
                                     .description("读取网页")
                                     .build();
-                    models.forTask(input, "MAIN").stream(List.of(message), List.of(tool), null)
-                            .blockLast();
-                    models.forTask(input, "MAIN").stream(List.of(message), List.of(), null)
+                    var fifth =
+                            message.withContent(
+                                    List.of(
+                                            io.agentscope.core.message.TextBlock.builder()
+                                                    .text("第五次调用")
+                                                    .build()));
+                    models.forTask(input, "MAIN").stream(List.of(fifth), List.of(tool), null)
                             .blockLast();
                 }
                 return reply;
@@ -192,12 +187,7 @@ class ModelExecutionTest {
                     requests.incrementAndGet();
                     assertThat(request.getBody())
                             .doesNotContain(
-                                    "\"tools\"",
-                                    "shell",
-                                    "read_file",
-                                    "web_search",
-                                    "subagent",
-                                    "plan_enter")
+                                    "shell", "read_file", "web_search", "subagent", "plan_enter")
                             .contains("2048", "include_usage");
                     assertThat(request.getBody().split("\"stream_options\"", -1)).hasSize(2);
                     String current = "";
@@ -205,6 +195,9 @@ class ModelExecutionTest {
                             new ObjectMapper().readTree(request.getBody()).path("messages"))
                         if (message.path("role").asString().equals("user"))
                             current = message.path("content").asString();
+                    if ("第五次调用".equals(current))
+                        assertThat(request.getBody()).contains("\"web_fetch\"");
+                    else assertThat(request.getBody()).doesNotContain("\"tools\"");
                     String content =
                             "{\"id\":\"provider-one\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"模型完成\"},\"finish_reason\":null}]}";
                     String usage =
@@ -629,14 +622,20 @@ class ModelExecutionTest {
         assertThat(silentCall.get("charged").asString())
                 .isEqualTo(silentCall.get("reservation").asString());
         count = requests.get();
-        var capped = submit(admin, cid, modelId, "attempt-limit");
-        awaitStatus(admin, capped, "FAILED");
-        assertThat(requests.get()).isEqualTo(count + 4);
-        assertThat(admin.request("GET", "/api/tasks/" + capped, null, false).body())
-                .contains("model_attempt_limit");
-        var cappedCalls =
+        if (Boolean.getBoolean("iwork.test.real-request-timeout")) {
+            var timedOut = submit(admin, cid, modelId, "hold timeout");
+            awaitOpenCall(admin, timedOut);
+            Thread.sleep(io.iwork.model.GovernedModel.EXECUTION.getTimeout());
+            awaitStatus(admin, timedOut, "FAILED");
+            assertThat(requests.get()).isEqualTo(count + 1);
+            count = requests.get();
+        }
+        var continued = submit(admin, cid, modelId, "continued-rounds");
+        awaitStatus(admin, continued, "COMPLETED");
+        assertThat(requests.get()).isEqualTo(count + 5);
+        var continuedCalls =
                 json.readTree(
-                        admin.request("GET", "/api/tasks/" + capped + "/calls", null, false)
+                        admin.request("GET", "/api/tasks/" + continued + "/calls", null, false)
                                 .body());
         ledger.observe(missingCall.get("id").asString(), 0, 100L, 20L, "late-provider-id");
         var latest =
@@ -649,8 +648,8 @@ class ModelExecutionTest {
                                         .body())
                         .get("contextUsage");
         assertThat(latest.get("callId").asString())
-                .isEqualTo(cappedCalls.get(3).get("id").asString());
-        assertThat(latest.at("/breakdown/definitions").asInt()).isZero();
+                .isEqualTo(continuedCalls.get(4).get("id").asString());
+        assertThat(latest.at("/breakdown/definitions").asInt()).isPositive();
         var guardConversation =
                 json.readTree(admin.request("POST", "/api/conversations", "{}", true).body())
                         .get("id")

@@ -196,10 +196,7 @@ public class GovernedModel {
                                                 .httpTransport(observed)
                                                 .generateOptions(options)
                                                 .build();
-                                return upstream.stream(
-                                                messages,
-                                                call.finalCall() ? List.of() : tools,
-                                                options)
+                                return upstream.stream(messages, tools, options)
                                         .doOnNext(
                                                 response -> {
                                                     if (response.getFinishReason() != null)

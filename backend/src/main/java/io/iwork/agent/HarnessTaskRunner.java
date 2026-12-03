@@ -5,6 +5,7 @@ import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
+import io.agentscope.core.hook.*;
 import io.agentscope.core.message.*;
 import io.agentscope.core.state.InMemoryAgentStateStore;
 import io.agentscope.harness.agent.HarnessAgent;
@@ -13,11 +14,12 @@ import io.iwork.model.*;
 import io.iwork.prompts.IWorkPrompts;
 import io.opentelemetry.api.trace.Tracer;
 import java.nio.file.Path;
-import java.time.Duration;
+import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
 
 @Service
 public class HarnessTaskRunner implements TaskRunner {
@@ -97,7 +99,18 @@ public class HarnessTaskRunner implements TaskRunner {
                         .model(mainModel)
                         .middleware(new TruncatedToolBatch(mainModel))
                         .toolkit(toolkit)
-                        .maxIters(ModelCallLedger.MAX_CALLS)
+                        .hook(
+                                new Hook() {
+                                    @Override
+                                    public <T extends HookEvent> Mono<T> onEvent(T event) {
+                                        if (event instanceof PostReasoningEvent reasoning
+                                                && !reasoning
+                                                        .getReasoningMessage()
+                                                        .getContentBlocks(ToolUseBlock.class)
+                                                        .isEmpty()) reasoning.stopAgent();
+                                        return Mono.just(event);
+                                    }
+                                })
                         .maxRetries(1)
                         .modelExecutionConfig(GovernedModel.EXECUTION)
                         .stateStore(store)
@@ -144,37 +157,45 @@ public class HarnessTaskRunner implements TaskRunner {
                             .textContent(input.prompt())
                             .build();
             // Harness 的文本增量也包含带生成原因的中间输出，回复流只接收未带该标记的正文。
-            var reply =
-                    agent.streamEvents(message, context)
-                            .doOnNext(
-                                    event -> {
-                                        if (event.getSource() != null
-                                                || event.getMetadata() != null
-                                                        && event.getMetadata()
-                                                                .containsKey(
-                                                                        AgentEvent
-                                                                                .METADATA_GENERATE_REASON))
-                                            return;
-                                        if (event instanceof TextBlockDeltaEvent text)
-                                            input.replyDelta()
-                                                    .accept(
-                                                            text.getReplyId(),
-                                                            text.getBlockId(),
-                                                            "text",
-                                                            text.getDelta());
-                                        else if (event instanceof ThinkingBlockDeltaEvent thought
-                                                && mainModel.displaysReasoning())
-                                            input.replyDelta()
-                                                    .accept(
-                                                            thought.getReplyId(),
-                                                            thought.getBlockId(),
-                                                            "reasoning",
-                                                            thought.getDelta());
-                                    })
-                            .ofType(AgentResultEvent.class)
-                            .map(AgentResultEvent::getResult)
-                            .singleOrEmpty()
-                            .block(Duration.ofMinutes(9));
+            Msg reply;
+            List<Msg> messages = List.of(message);
+            do {
+                reply =
+                        agent.streamEvents(messages, context)
+                                .doOnNext(
+                                        event -> {
+                                            if (event.getSource() != null
+                                                    || event.getMetadata() != null
+                                                            && event.getMetadata()
+                                                                    .containsKey(
+                                                                            AgentEvent
+                                                                                    .METADATA_GENERATE_REASON))
+                                                return;
+                                            if (event instanceof TextBlockDeltaEvent text)
+                                                input.replyDelta()
+                                                        .accept(
+                                                                text.getReplyId(),
+                                                                text.getBlockId(),
+                                                                "text",
+                                                                text.getDelta());
+                                            else if (event
+                                                            instanceof
+                                                            ThinkingBlockDeltaEvent thought
+                                                    && mainModel.displaysReasoning())
+                                                input.replyDelta()
+                                                        .accept(
+                                                                thought.getReplyId(),
+                                                                thought.getBlockId(),
+                                                                "reasoning",
+                                                                thought.getDelta());
+                                        })
+                                .ofType(AgentResultEvent.class)
+                                .map(AgentResultEvent::getResult)
+                                .singleOrEmpty()
+                                .block();
+                messages = List.of();
+            } while (reply != null
+                    && reply.getGenerateReason() == GenerateReason.REASONING_STOP_REQUESTED);
             if (reply == null) throw new IllegalStateException("Missing model result");
             // The task completion transaction controls when this snapshot becomes usable.
             conversations.save(input, prepared);
