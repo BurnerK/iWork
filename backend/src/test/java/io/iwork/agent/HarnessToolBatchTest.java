@@ -108,6 +108,32 @@ class HarnessToolBatchTest {
         verify(parsing, never()).read(any(), any(), anyInt());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {5, 12})
+    void completesAfterEveryRequestedToolRound(int toolRounds) {
+        var rounds = new java.util.concurrent.atomic.AtomicInteger();
+        var reply =
+                run(
+                        (messages, schemas) -> {
+                            if (toolRounds == 12)
+                                java.util.concurrent.locks.LockSupport.parkNanos(
+                                        java.time.Duration.ofMillis(
+                                                        Long.getLong(
+                                                                "iwork.test.round-delay-ms", 0L))
+                                                .toNanos());
+                            int round = rounds.incrementAndGet();
+                            if (round > toolRounds)
+                                return List.of(TextBlock.builder().text("完成").build());
+                            assertThat(schemas)
+                                    .extracting(ToolSchema::getName)
+                                    .contains("read_task_material");
+                            return List.of(read("round-" + round, Integer.toString(round)));
+                        });
+        assertThat(reply).isEqualTo("完成");
+        verify(parsing, times(toolRounds)).read(eq(input), eq("file"), anyInt());
+        assertThat(rounds.get()).isEqualTo(toolRounds + 1);
+    }
+
     ToolUseBlock read(String id, String offset) {
         String arguments = "{\"materialId\":\"file\",\"offset\":" + offset + "}";
         return new ToolUseBlock(id, "read_task_material", Map.of(), arguments, Map.of());
