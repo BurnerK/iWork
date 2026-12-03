@@ -893,7 +893,15 @@ class DocumentRevisionTest {
         env.put(
                 "IWORK_MODEL_MASTER_KEY",
                 ApiTestResponse.MODEL_MASTER_KEY_PROPERTY.split("=", 2)[1]);
-        var child = launcher.redirectErrorStream(true).inheritIO().start();
+        var child =
+                launcher.redirectErrorStream(true)
+                        .redirectOutput(
+                                ProcessBuilder.Redirect.appendTo(
+                                        java.nio.file.Path.of(
+                                                        "target",
+                                                        "context-restart-" + port + ".log")
+                                                .toFile()))
+                        .start();
         try {
             var browser = new Browser();
             org.awaitility.Awaitility.await()
