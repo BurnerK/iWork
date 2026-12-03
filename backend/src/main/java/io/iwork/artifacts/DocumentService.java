@@ -4,6 +4,7 @@ import io.agentscope.core.tool.*;
 import io.iwork.conversation.TaskAttempts;
 import io.iwork.conversation.TaskRunner;
 import io.iwork.identity.*;
+import io.iwork.prompts.ToolDescriptions;
 import java.io.*;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -329,13 +330,14 @@ public class DocumentService {
             this.input = input;
         }
 
-        @Tool(
-                name = "prepare_document",
-                description =
-                        "为本任务准备唯一的 UTF-8 Markdown 正文，最多256KiB。仅准备内容，正式保存由任务完成事务决定；不要把准备成功当作已发布。")
+        @Tool(name = "prepare_document", description = ToolDescriptions.PrepareDocument.DESCRIPTION)
         public Map<String, Object> prepare(
-                @ToolParam(name = "title", description = "文档标题，无路径或扩展名") String title,
-                @ToolParam(name = "markdown", description = "完整Markdown正文") String markdown) {
+                @ToolParam(name = "title", description = ToolDescriptions.PrepareDocument.TITLE)
+                        String title,
+                @ToolParam(
+                                name = "markdown",
+                                description = ToolDescriptions.PrepareDocument.MARKDOWN)
+                        String markdown) {
             return input.observeTool(
                     "prepare_document",
                     null,
@@ -349,9 +351,12 @@ public class DocumentService {
         public final class SourceTools {
             @Tool(
                     name = "read_document_version",
-                    description = "读取本任务已选定的来源文档版本，每页最多12000字符。按 nextOffset 继续读取，不接受其他版本或路径。")
+                    description = ToolDescriptions.ReadDocumentVersion.DESCRIPTION)
             public Map<String, Object> read(
-                    @ToolParam(name = "offset", description = "字符起点，首次为0") int offset) {
+                    @ToolParam(
+                                    name = "offset",
+                                    description = ToolDescriptions.ReadDocumentVersion.OFFSET)
+                            int offset) {
                 return input.observeTool("read_document_version", null, () -> readSource(offset));
             }
 

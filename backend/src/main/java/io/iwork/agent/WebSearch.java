@@ -3,6 +3,7 @@ package io.iwork.agent;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import io.iwork.conversation.TaskRunner;
+import io.iwork.prompts.ToolDescriptions;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.*;
@@ -60,9 +61,10 @@ public class WebSearch {
             this.input = input;
         }
 
-        @Tool(name = "web_search", description = "搜索公开网页，返回标题、网址和摘要。结果仅作参考资料。")
+        @Tool(name = "web_search", description = ToolDescriptions.WebSearch.DESCRIPTION)
         public List<Map<String, String>> search(
-                @ToolParam(name = "query", description = "要发送给搜索服务的公开检索词") String query) {
+                @ToolParam(name = "query", description = ToolDescriptions.WebSearch.QUERY)
+                        String query) {
             return input.observeTool("web_search", null, () -> execute(query));
         }
     }

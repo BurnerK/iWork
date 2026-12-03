@@ -1,6 +1,7 @@
 package io.iwork.conversation;
 
 import io.iwork.identity.Caller;
+import io.iwork.prompts.IWorkPrompts;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -51,9 +52,7 @@ public interface TaskRunner {
         }
 
         public String prompt() {
-            return partialReply.isEmpty()
-                    ? message
-                    : message + "\n\n请从已生成回复的末尾接着写，只输出新增内容。以下是已生成的回复：\n" + partialReply;
+            return IWorkPrompts.userMessage(message, partialReply);
         }
     }
 

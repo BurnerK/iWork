@@ -6,6 +6,7 @@ import io.iwork.identity.ApiFailure;
 import io.iwork.identity.Caller;
 import io.iwork.identity.IdentityService;
 import io.iwork.model.ModelAuthorization;
+import io.iwork.prompts.IWorkPrompts;
 import jakarta.annotation.PreDestroy;
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -950,7 +951,7 @@ public class TaskService implements ApplicationRunner {
                                 var project =
                                         projectId == null ? null : projects.get(caller, projectId);
                                 initializedInstructions[0] =
-                                        instructions(
+                                        IWorkPrompts.context(
                                                 project == null ? null : project.instructions(),
                                                 config == null ? null : config.instructions());
                                 models.require(caller.id(), selectedModel);
@@ -1012,11 +1013,6 @@ public class TaskService implements ApplicationRunner {
         var live = identity.verify(caller, true);
         if (live.mustChangePassword()) throw new ApiFailure(403, "password_change_required");
         return live;
-    }
-
-    private static String instructions(String project, String agent) {
-        return (project == null ? "" : "项目工作背景：\n" + project + "\n")
-                + (agent == null ? "" : "智能体处理方式：\n" + agent);
     }
 
     private boolean hasActiveTask(String conversationId) {
@@ -1179,7 +1175,7 @@ public class TaskService implements ApplicationRunner {
                 task.modelId(),
                 message,
                 task.outputMode(),
-                instructions(
+                IWorkPrompts.context(
                         (String) stored.get("project_instructions"),
                         (String) stored.get("agent_instructions")),
                 replyBuffer.prefix,
@@ -1444,7 +1440,7 @@ public class TaskService implements ApplicationRunner {
                                                 source.modelId(),
                                                 (String) original.get("content"),
                                                 source.outputMode(),
-                                                instructions(
+                                                IWorkPrompts.context(
                                                         (String) stored.get("project_instructions"),
                                                         (String) stored.get("agent_instructions")),
                                                 partial,
