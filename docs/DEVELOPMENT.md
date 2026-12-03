@@ -56,6 +56,23 @@ python3 scripts/verify-backend.py
 代码格式由固定版本的 Prettier 和 Spotless / google-java-format 统一，CI 分别检查前端和后端。修改前端格式使用 `npm --prefix frontend run format`；修改 Java 格式使用 `backend/mvnw -B -f backend/pom.xml spotless:apply`。检查命令只报告问题，不修改文件；格式化命令会改写对应源码。
 当前 Prettier 对部分紧凑的 Vue 模板第一次格式化后仍可能产生差异，因此前端格式化命令执行两遍；升级工具时应重新验证这一限制。
 
+### 智能体编排对照测试
+
+Pi 的行为基准固定在 [v1.7.0](https://github.com/earendil-works/pi/tree/fb0fe823539f6d04850f6e34748c01f01f212e1f)。以下命令使用脚本化的模型响应运行上游 Agent 循环，检查下一轮的消息、工具执行次数、回执顺序以及补充输入的消费时机。运行测试无需模型密钥。
+
+```sh
+npm ci --prefix prototypes/pi-reference
+npm --prefix prototypes/pi-reference test
+```
+
+Java 侧的对应场景包含在上述后端测试中。单独实测原来的九分钟总等待边界和单次请求超时时，可运行以下命令。长任务用例让 13 次请求各等待 43 秒。
+
+```sh
+backend/mvnw -f backend/pom.xml \
+  '-Dtest=HarnessToolBatchTest#completesAfterEveryRequestedToolRound,ModelExecutionTest' \
+  -Diwork.test.round-delay-ms=43000 -Diwork.test.real-request-timeout=true test
+```
+
 ## 更新 OpenAPI
 
 启动 Docker 后，在仓库根目录运行以下命令。测试以临时 MySQL 和 Redis 启动后端，从 Spring MVC 读取 `/api/**`，补充登录表单、原始文件上传和 JSON 响应外层结构，并校验生成的 [openapi.yaml](../openapi.yaml)。

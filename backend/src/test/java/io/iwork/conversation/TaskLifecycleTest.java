@@ -162,6 +162,7 @@ class TaskLifecycleTest {
                     if (!releaseQueueGate.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS))
                         throw new IllegalStateException("Reply gate timed out");
                     if (!detachedDocument) {
+                        assertThat(input.pending().next(true)).isEqualTo("补充当前任务");
                         var call =
                                 new TaskRunner.ToolCall(
                                         "read", "read_task_material", input.toolProgress());
@@ -671,6 +672,15 @@ class TaskLifecycleTest {
                     assertThat(queuedTask.get("status").asString()).isEqualTo("QUEUED");
                     queuedId = queuedTask.get("id").asString();
                 }
+                tasks.offerInput(owner, taskId, TaskRunner.InputKind.STEERING, "补充当前任务");
+                org.assertj.core.api.Assertions.assertThatThrownBy(
+                                () ->
+                                        tasks.offerInput(
+                                                owner,
+                                                queuedId,
+                                                TaskRunner.InputKind.FOLLOW_UP,
+                                                "其他任务"))
+                        .hasMessage("task_not_running");
                 assertThat(
                                 admin.request(
                                                 "GET",

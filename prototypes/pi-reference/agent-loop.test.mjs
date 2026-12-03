@@ -115,12 +115,13 @@ test('eleven tool rounds can continue to a final answer', async () => {
 
 test('queued steering follows the batch and follow-up follows the answer', async () => {
   const steering = [], followUp = [];
-  const { requests } = await run([batch(call('A'), call('B')), answer, answer], {
+  const { requests, executions } = await run([batch(call('A'), call('B')), answer, answer, answer, answer], {
     execute(id) {
-      if (id === 'A') { steering.push(user('steer')); followUp.push(user('next')); }
+      if (id === 'A') { steering.push(user('steer-1'), user('steer-2')); followUp.push(user('follow-1'), user('follow-2')); }
     },
-    config: { getSteeringMessages: () => steering.splice(0), getFollowUpMessages: () => followUp.splice(0) },
+    config: { getSteeringMessages: () => steering.splice(0, 1), getFollowUpMessages: () => followUp.splice(0, 1) },
   });
-  assert.deepEqual(requests[1].slice(-3).map(m => m.toolCallId ?? m.content), ['A', 'B', 'steer']);
-  assert.equal(requests[2].at(-1).content, 'next');
+  assert.deepEqual(requests[1].slice(-3).map(m => m.toolCallId ?? m.content), ['A', 'B', 'steer-1']);
+  assert.deepEqual(requests.map(messages => messages.at(-1).content), ['task', 'steer-1', 'steer-2', 'follow-1', 'follow-2']);
+  assert.deepEqual(executions, ['A', 'B']);
 });

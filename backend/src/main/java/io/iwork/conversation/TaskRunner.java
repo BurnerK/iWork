@@ -2,6 +2,7 @@ package io.iwork.conversation;
 
 import io.iwork.identity.Caller;
 import io.iwork.prompts.IWorkPrompts;
+import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -79,6 +80,41 @@ public interface TaskRunner {
         void accept(String replyId, String blockId, String kind, String delta);
     }
 
+    enum InputKind {
+        STEERING,
+        FOLLOW_UP
+    }
+
+    final class PendingInputs {
+        private final ArrayDeque<String> steering = new ArrayDeque<>();
+        private final ArrayDeque<String> followUp = new ArrayDeque<>();
+        private boolean closed;
+
+        public synchronized boolean offer(InputKind kind, String text) {
+            if (closed) return false;
+            switch (kind) {
+                case STEERING -> steering.addLast(text);
+                case FOLLOW_UP -> followUp.addLast(text);
+            }
+            return true;
+        }
+
+        public synchronized String next(boolean toolRound) {
+            String text = steering.pollFirst();
+            if (text == null && !toolRound) {
+                text = followUp.pollFirst();
+                if (text == null) closed = true;
+            }
+            return text;
+        }
+
+        synchronized void close() {
+            closed = true;
+            steering.clear();
+            followUp.clear();
+        }
+    }
+
     record Input(
             String taskId,
             String conversationId,
@@ -90,7 +126,7 @@ public interface TaskRunner {
             String partialReply,
             ReplyDelta replyDelta,
             Consumer<ToolProgress> toolProgress,
-            java.util.concurrent.atomic.AtomicReference<Runnable> saveContext) {
+            PendingInputs pending, java.util.concurrent.atomic.AtomicReference<Runnable> saveContext) {
         public Input(
                 String taskId,
                 String conversationId,
@@ -113,7 +149,7 @@ public interface TaskRunner {
                     partialReply,
                     replyDelta,
                     toolProgress,
-                    new java.util.concurrent.atomic.AtomicReference<>());
+                    new PendingInputs(),new java.util.concurrent.atomic.AtomicReference<>());
         }
 
         public String prompt() {
